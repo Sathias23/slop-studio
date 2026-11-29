@@ -326,6 +326,8 @@ Black Forest Labs' open-weights FLUX 3 model (October 2026), converted from Comf
 
 - **image_flux3_klein_distilled_mix2** — Flux3 Mix: one image from two captions of one scene (`prompt_1`, `prompt_2`), mixed position by position at `t` 0.5, such as a figure that is two subjects at once. Needs the Flux3 Steer pack (`comfyui-flux3-steer`) loaded in ComfyUI 0.45.0 (commit `b894a86`), the version the pack is pinned to. Write the two captions with the same framing, setting, lighting and style words in the same order, changing only the subject phrase; about 40 words each, no `[[ ]]`. Runs the Generated Horror blind rounds' settings: the Qwen3-VL 4B bf16 encoder, no upsampler, 16 steps, 1024x1024 only, optional `seed`. It declares BFL's `flux2-vae.safetensors` (the file the rounds loaded); an existing file of that name is kept.
 
+`download_models` fetches the weights only, not the pack's nodes (`Flux3EncodeMarked`, `Flux3Values`, `Flux3Mix`). The Flux3 Steer pack is not publicly released yet. If you have a copy, clone it (or link it with a junction or symlink) into ComfyUI's `custom_nodes` folder as `comfyui-flux3-steer`, then restart ComfyUI: custom nodes load only at startup.
+
 **Local — image-to-3D (TRELLIS.2 / Pixal3D; ~9-10 GB of model downloads each, 24 GB VRAM recommended):**
 
 - **image_to_3d_trellis2** — Microsoft's TRELLIS.2. One reference image in, one textured `.glb` out with PBR maps (base colour, metallic, roughness, ambient occlusion, normal). BiRefNet strips the background, DINOv3 conditions a three-stage sparse-voxel sample (structure → shape → cascade upsample to 1536), then the mesh is remeshed, decimated, UV-unwrapped and baked. No text prompt.
