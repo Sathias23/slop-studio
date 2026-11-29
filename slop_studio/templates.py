@@ -88,12 +88,12 @@ def _validate_enum_input(key: str, defn: dict, all_inputs: dict) -> str | None:
 _PLAIN_DECIMAL = re.compile(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)")
 
 
-def _is_plain_number(value) -> bool:
+def _is_plain_number(value: object) -> bool:
     """``int``/``float`` but not ``bool`` (``isinstance(True, int)`` is truthy)."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _to_decimal(value) -> Decimal | None:
+def _to_decimal(value: object) -> Decimal | None:
     """Exact ``Decimal`` for a finite ``int``/``float``, else ``None``."""
     if not _is_plain_number(value):
         return None
@@ -175,7 +175,7 @@ def _number_input_rule(key: str, defn: dict) -> str:
     return f"Input '{key}' must be {rule}"
 
 
-def parse_number_input(key: str, value, defn: dict) -> Decimal:
+def parse_number_input(key: str, value: object, defn: dict) -> Decimal:
     """Read one ``input_type: "number"`` value, or raise ``ValueError``.
 
     Accepts an ``int``/``float`` (not ``bool``) or a string holding one plain
@@ -198,7 +198,7 @@ def parse_number_input(key: str, value, defn: dict) -> Decimal:
     return d
 
 
-def number_input_value(d: Decimal, defn: dict):
+def number_input_value(d: Decimal, defn: dict) -> str | int | float:
     """The value a parsed number input writes into the workflow.
 
     With ``as_string`` it is the plain decimal text (for a STRING widget such
