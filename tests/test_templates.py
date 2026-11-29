@@ -519,7 +519,7 @@ def test_flux3_klein_two_image_edit_feeds_both_references(name):
 def test_flux3_klein_mix_runs_the_rounds_single_cell_graph():
     """The Mix template is the Generated Horror rounds' single-cell path: the
     pack's three classes, both captions encoded verbatim (no upsampler), t
-    fixed at 0.5 in Flux3 Values, and the rounds' fixed sampler settings."""
+    0.5 in Flux3 Values by default, and the rounds' fixed sampler settings."""
     meta, workflow = _load_starter("image_flux3_klein_distilled_mix2")
     classes = [node["class_type"] for node in workflow.values()]
 
@@ -555,8 +555,41 @@ def test_flux3_klein_mix_runs_the_rounds_single_cell_graph():
         assert "/black-forest-labs/" in entry["url"], entry["filename"]
         assert entry.get("auth") == "huggingface", entry["filename"]
 
-    assert set(meta["inputs"]) == {"prompt_1", "prompt_2", "seed"}
+    assert set(meta["inputs"]) == {"prompt_1", "prompt_2", "seed", "t"}
+    t = meta["inputs"]["t"]
+    assert {k: v for k, v in t.items() if k != "description"} == {
+        "node_id": "18",
+        "field": "values",
+        "type": "optional",
+        "input_type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "decimals": 2,
+        "default": 0.5,
+        "as_string": True,
+    }
+    # The default injects the string the graph already ships, so omitting t
+    # reproduces the rounds' cell.
+    from slop_studio.backends.local import _resolve_number_inputs
+
+    assert _resolve_number_inputs(meta["inputs"], {})["t"] == workflow["18"]["inputs"]["values"]
     assert list(meta["aspect_ratios"]) == ["1:1"]
+
+
+def test_only_the_mix_starter_declares_a_number_input():
+    """Every starter's number inputs pass the validator (the meta/workflow
+    canary above runs it), and the Mix template is the only one with any."""
+    from pathlib import Path
+
+    starter_dir = Path(__file__).resolve().parent.parent / "slop_studio" / "assets" / "starter-templates"
+    with_numbers = set()
+    for meta_path in sorted(starter_dir.glob("*.meta.json")):
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        assert slop_studio.templates._validate_metadata(meta) is None, meta_path.name
+        if any(d.get("input_type") == "number" for d in (meta.get("inputs") or {}).values()):
+            with_numbers.add(meta["name"])
+
+    assert with_numbers == {"image_flux3_klein_distilled_mix2"}
 
 
 @pytest.mark.parametrize("name", FLUX3_API_TEMPLATES)
@@ -1728,6 +1761,144 @@ async def test_add_template_accepts_enum_without_prompt_input_when_no_prompt_tex
     result = await slop_studio.templates.add_template("ok_enum_no_target", SAMPLE_WORKFLOW, meta)
 
     assert result["status"] == "success"
+
+
+# ── number input validation ──
+
+
+def _number_meta(**overrides):
+    """Sample meta whose 't' input is a number on the sample workflow."""
+    t = {
+        "node_id": "6",
+        "field": "text",
+        "type": "optional",
+        "input_type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "decimals": 2,
+        "default": 0.5,
+        "as_string": True,
+        "description": "Mix weight",
+        **overrides,
+    }
+    return _sample_meta(inputs={"t": t})
+
+
+@pytest.mark.anyio
+async def test_add_template_accepts_valid_number_input(templates_dir):
+    result = await slop_studio.templates.add_template("ok_number", SAMPLE_WORKFLOW, _number_meta())
+
+    assert result["status"] == "success"
+    on_disk = json.loads((templates_dir / "ok_number.meta.json").read_text())
+    assert on_disk["inputs"]["t"]["input_type"] == "number"
+
+
+@pytest.mark.anyio
+async def test_add_template_accepts_number_input_with_only_bounds(templates_dir):
+    meta = _number_meta()
+    for key in ("decimals", "default", "as_string"):
+        del meta["inputs"]["t"][key]
+
+    result = await slop_studio.templates.add_template("ok_number_bare", SAMPLE_WORKFLOW, meta)
+
+    assert result["status"] == "success"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "overrides, removed, expected",
+    [
+        ({}, "minimum", "'minimum'"),
+        ({}, "maximum", "'maximum'"),
+        ({"minimum": "0"}, None, "'minimum'"),
+        ({"maximum": True}, None, "'maximum'"),
+        ({"maximum": float("inf")}, None, "'maximum'"),
+        ({"minimum": 2}, None, "must not exceed 'maximum'"),
+        ({"decimals": True}, None, "'decimals'"),
+        ({"decimals": -1}, None, "'decimals'"),
+        ({"decimals": 1.5}, None, "'decimals'"),
+        ({"as_string": "yes"}, None, "'as_string'"),
+        ({"default": 1.5}, None, "default"),
+        ({"default": 0.333}, None, "default"),
+        ({"default": "0.25, 0.75"}, None, "default"),
+        ({"default": True}, None, "default"),
+    ],
+)
+async def test_add_template_rejects_bad_number_input(templates_dir, overrides, removed, expected):
+    meta = _number_meta(**overrides)
+    t = meta["inputs"]["t"]
+    if removed:
+        del t[removed]
+
+    result = await slop_studio.templates.add_template("bad_number", SAMPLE_WORKFLOW, meta)
+
+    assert result["status"] == "error"
+    assert result["error_type"] == "invalid_inputs"
+    assert result["retry_suggested"] is False
+    assert "Number input 't'" in result["error"]
+    assert expected in result["error"]
+    assert not (templates_dir / "bad_number.meta.json").exists()
+
+
+@pytest.mark.anyio
+async def test_update_template_rejects_bad_number_input(templates_dir):
+    await slop_studio.templates.add_template("upd_number", SAMPLE_WORKFLOW, _sample_meta())
+
+    result = await slop_studio.templates.update_template("upd_number", metadata=_number_meta(maximum=-1))
+
+    assert result["status"] == "error"
+    assert result["error_type"] == "invalid_inputs"
+    assert "Number input 't'" in result["error"]
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(0, "0"), (1, "1"), (0.37, "0.37"), ("0.37", "0.37"), (0.5, "0.5"), (" 0.50 ", "0.5"), ("-0", "0"), (".5", "0.5")],
+)
+def test_parse_number_input_accepts_one_plain_number(value, expected):
+    from slop_studio.templates import number_input_value, parse_number_input
+
+    defn = _number_meta()["inputs"]["t"]
+    assert number_input_value(parse_number_input("t", value, defn), defn) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        1.5,
+        -0.1,
+        0.333,
+        "0.333",
+        "0.25, 0.75",
+        "0.25 0.75",
+        "abc",
+        "",
+        True,
+        [0.5],
+        None,
+        float("nan"),
+        "nan",
+        "inf",
+        "1e-1",
+        chr(0x0660) + ".5",  # ARABIC-INDIC DIGIT ZERO, which a bare \d would match
+    ],
+)
+def test_parse_number_input_refuses_out_of_kind(value):
+    from slop_studio.templates import parse_number_input
+
+    with pytest.raises(ValueError) as exc:
+        parse_number_input("t", value, _number_meta()["inputs"]["t"])
+
+    assert str(exc.value).startswith("Input 't' must be a number from 0 to 1 with at most 2 decimal places, got ")
+
+
+def test_number_input_value_without_as_string_is_int_or_float():
+    from slop_studio.templates import number_input_value, parse_number_input
+
+    defn = {"minimum": 0, "maximum": 100}
+    assert number_input_value(parse_number_input("n", "40", defn), defn) == 40
+    assert isinstance(number_input_value(parse_number_input("n", 40.0, defn), defn), int)
+    assert number_input_value(parse_number_input("n", "2.5", defn), defn) == 2.5
 
 
 _BFL_HF_PREFIX = "https://huggingface.co/black-forest-labs/"

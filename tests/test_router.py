@@ -1744,3 +1744,72 @@ async def test_cloud_path_rejects_unknown_enum_option(cloud_registered, tmp_path
     assert result["status"] == "error"
     assert result["error_type"] == "invalid_inputs"
     assert result["backend"] == "cloud"
+
+
+def _write_cloud_number_template(templates_dir):
+    (templates_dir / "cloud_num.json").write_text(
+        json.dumps({"18": {"class_type": "Flux3Values", "inputs": {"values": "0.5", "pairing": "mix2"}}}),
+        encoding="utf-8",
+    )
+    (templates_dir / "cloud_num.meta.json").write_text(
+        json.dumps(
+            {
+                "name": "cloud_num",
+                "inputs": {
+                    "t": {
+                        "node_id": "18",
+                        "field": "values",
+                        "type": "optional",
+                        "input_type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "decimals": 2,
+                        "default": 0.5,
+                        "as_string": True,
+                    }
+                },
+                "aspect_ratios": {},
+                "resolution_nodes": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.anyio
+@respx.mock
+@pytest.mark.parametrize("inputs, expected", [({"t": 0.37}, "0.37"), ({}, "0.5")])
+async def test_cloud_path_resolves_number_inputs(cloud_registered, tmp_path, monkeypatch, inputs, expected):
+    """The cloud orchestrator range-checks and stringifies number inputs the
+    same way the local one does."""
+    templates_dir = tmp_path / "templates"
+    templates_dir.mkdir()
+    _write_cloud_number_template(templates_dir)
+    monkeypatch.setattr(cloud_registered, "TEMPLATES_DIR", str(templates_dir))
+    respx.post(f"{CLOUD_BASE_URL}/api/prompt").mock(
+        return_value=httpx.Response(200, json={"prompt_id": "cloud-uuid-xyz", "node_errors": {}})
+    )
+
+    result = await cloud_registered.route_submission("cloud_num", inputs, backend_override="cloud")
+
+    assert result["status"] == "success"
+    submitted = json.loads(respx.calls.last.request.content)["prompt"]
+    assert submitted["18"]["inputs"]["values"] == expected
+
+
+@pytest.mark.anyio
+@respx.mock
+@pytest.mark.parametrize("t", [1.5, 0.333, "0.25, 0.75"])
+async def test_cloud_path_refuses_out_of_kind_number_before_any_post(cloud_registered, tmp_path, monkeypatch, t):
+    templates_dir = tmp_path / "templates"
+    templates_dir.mkdir()
+    _write_cloud_number_template(templates_dir)
+    monkeypatch.setattr(cloud_registered, "TEMPLATES_DIR", str(templates_dir))
+
+    result = await cloud_registered.route_submission("cloud_num", {"t": t}, backend_override="cloud")
+
+    assert result["status"] == "error"
+    assert result["error_type"] == "invalid_inputs"
+    assert result["backend"] == "cloud"
+    assert "must be a number from 0 to 1 with at most 2 decimal places" in result["error"]
+    assert not respx.calls

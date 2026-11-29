@@ -1,5 +1,8 @@
 import json
 import logging
+import math
+import re
+from decimal import Decimal
 from pathlib import Path
 
 from slop_studio.config import TEMPLATES_DIR
@@ -80,6 +83,168 @@ def _validate_enum_input(key: str, defn: dict, all_inputs: dict) -> str | None:
     return None
 
 
+# One plain ASCII decimal: no exponent, no list, no words. ``[0-9]`` rather
+# than ``\d``, which would also match non-ASCII digits.
+_PLAIN_DECIMAL = re.compile(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)")
+
+
+def _is_plain_number(value) -> bool:
+    """``int``/``float`` but not ``bool`` (``isinstance(True, int)`` is truthy)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _to_decimal(value) -> Decimal | None:
+    """Exact ``Decimal`` for a finite ``int``/``float``, else ``None``."""
+    if not _is_plain_number(value):
+        return None
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        return Decimal(repr(value))
+    return Decimal(value)
+
+
+def _decimal_places(d: Decimal) -> int:
+    """Significant decimal places of ``d`` (``0.50`` has one, ``100`` none).
+
+    Counted from the digit tuple rather than via ``normalize()``, which rounds
+    to the context precision and could hide a 29th digit.
+    """
+    if d == 0:
+        return 0
+    _, digits, exponent = d.as_tuple()
+    if not isinstance(exponent, int) or exponent >= 0:
+        return 0
+    places = -exponent
+    digits = list(digits)
+    while places and digits and digits[-1] == 0:
+        digits.pop()
+        places -= 1
+    return places
+
+
+def _format_decimal(d: Decimal) -> str:
+    """Plain decimal text with trailing zeros dropped; ``-0`` becomes ``"0"``."""
+    text = format(d, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    if text in ("-0", ""):
+        text = "0"
+    return text
+
+
+def _declared_decimals(defn: dict) -> int | None:
+    """``decimals`` when it is a non-negative ``int`` (not ``bool``), else ``None``."""
+    decimals = defn.get("decimals")
+    if isinstance(decimals, bool) or not isinstance(decimals, int) or decimals < 0:
+        return None
+    return decimals
+
+
+def _number_fits(d: Decimal, defn: dict) -> bool:
+    """Whether ``d`` is within the input's bounds and decimal places.
+
+    A bound or ``decimals`` the validator would reject (a hand-edited meta)
+    is treated as absent rather than crashing the submission.
+    """
+    low = _to_decimal(defn.get("minimum"))
+    high = _to_decimal(defn.get("maximum"))
+    if (low is not None and d < low) or (high is not None and d > high):
+        return False
+    decimals = _declared_decimals(defn)
+    return decimals is None or _decimal_places(d) <= decimals
+
+
+def _number_input_rule(key: str, defn: dict) -> str:
+    """The accepted-values sentence an out-of-kind number is refused with."""
+    low = _to_decimal(defn.get("minimum"))
+    high = _to_decimal(defn.get("maximum"))
+    decimals = _declared_decimals(defn)
+
+    kind = "a whole number" if decimals == 0 else "a number"
+    if low is not None and high is not None:
+        rule = f"{kind} from {_format_decimal(low)} to {_format_decimal(high)}"
+    elif low is not None:
+        rule = f"{kind} of at least {_format_decimal(low)}"
+    elif high is not None:
+        rule = f"{kind} of at most {_format_decimal(high)}"
+    else:
+        rule = kind
+    if decimals:
+        rule += f" with at most {decimals} decimal place{'s' if decimals != 1 else ''}"
+    return f"Input '{key}' must be {rule}"
+
+
+def parse_number_input(key: str, value, defn: dict) -> Decimal:
+    """Read one ``input_type: "number"`` value, or raise ``ValueError``.
+
+    Accepts an ``int``/``float`` (not ``bool``) or a string holding one plain
+    ASCII decimal (surrounding whitespace ignored; no exponent, list or
+    words), within ``minimum``/``maximum`` and with at most ``decimals``
+    decimal places. Shared by meta validation (for ``default``) and by
+    ``backends.local._resolve_number_inputs`` at submission time; the
+    ``ValueError`` message names the allowed range.
+    """
+    d: Decimal | None = None
+    if isinstance(value, str):
+        text = value.strip()
+        if _PLAIN_DECIMAL.fullmatch(text):
+            d = Decimal(text)
+    else:
+        d = _to_decimal(value)
+
+    if d is None or not _number_fits(d, defn):
+        raise ValueError(f"{_number_input_rule(key, defn)}, got {value!r}")
+    return d
+
+
+def number_input_value(d: Decimal, defn: dict):
+    """The value a parsed number input writes into the workflow.
+
+    With ``as_string`` it is the plain decimal text (for a STRING widget such
+    as Flux3 Values' ``values``); otherwise an ``int`` when integral, else a
+    ``float``.
+    """
+    if defn.get("as_string") is True:
+        return _format_decimal(d)
+    integral = int(d)
+    return integral if d == integral else float(d)
+
+
+def _validate_number_input(key: str, defn: dict) -> str | None:
+    """Validate one ``input_type: "number"`` input definition.
+
+    Requires numeric ``minimum`` and ``maximum`` (``minimum <= maximum``).
+    Optional: ``decimals`` (non-negative ``int``), ``as_string`` (``bool``),
+    ``default`` (a value ``parse_number_input`` accepts). See
+    ``backends.local._resolve_number_inputs`` for the runtime semantics.
+    """
+    bounds = {}
+    for bound in ("minimum", "maximum"):
+        d = _to_decimal(defn.get(bound))
+        if d is None:
+            return f"Number input '{key}' requires a finite numeric '{bound}'; got {defn.get(bound)!r}"
+        bounds[bound] = d
+    if bounds["minimum"] > bounds["maximum"]:
+        return f"Number input '{key}' 'minimum' ({defn['minimum']!r}) must not exceed 'maximum' ({defn['maximum']!r})"
+
+    if "decimals" in defn:
+        decimals = defn["decimals"]
+        if isinstance(decimals, bool) or not isinstance(decimals, int) or decimals < 0:
+            return f"Number input '{key}' 'decimals' must be a non-negative integer; got {decimals!r}"
+
+    if "as_string" in defn and not isinstance(defn["as_string"], bool):
+        return f"Number input '{key}' 'as_string' must be true or false; got {defn['as_string']!r}"
+
+    if "default" in defn:
+        try:
+            parse_number_input(key, defn["default"], defn)
+        except ValueError as exc:
+            return f"Number input '{key}' default is out of kind: {exc}"
+
+    return None
+
+
 def _validate_metadata(metadata: dict) -> str | None:
     """Validate meta structure. Returns error message or None.
 
@@ -87,7 +252,8 @@ def _validate_metadata(metadata: dict) -> str | None:
 
     Optional structural fields: ``inputs`` (dict of input-definition dicts;
     entries with ``input_type: "enum"`` are validated by
-    ``_validate_enum_input``),
+    ``_validate_enum_input``, entries with ``input_type: "number"`` by
+    ``_validate_number_input``),
     ``aspect_ratios`` (dict of ``{label: dims}`` where ``dims`` is a JSON
     object; ``width``/``height`` keys, when present, must be integers —
     ``bool`` is rejected), ``resolution_nodes`` (list of node-mapping
@@ -131,6 +297,10 @@ def _validate_metadata(metadata: dict) -> str | None:
                 enum_err = _validate_enum_input(key, defn, inputs)
                 if enum_err:
                     return enum_err
+            elif defn.get("input_type") == "number":
+                number_err = _validate_number_input(key, defn)
+                if number_err:
+                    return number_err
 
     aspect_ratios = metadata.get("aspect_ratios")
     if aspect_ratios is not None:

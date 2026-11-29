@@ -1,7 +1,7 @@
 {
   "name": "image_flux3_klein_distilled_mix2",
   "model": "flux-3-image-klein-int8-convrot",
-  "description": "FLUX 3 Image Klein text-to-image, step-distilled checkpoint, with Flux3 Mix from the Flux3 Steer pack (comfyui-flux3-steer): one image that mixes two captions of one scene, such as a figure that is two subjects at once. Each caption is encoded verbatim by Flux3 Encode Marked, with no prompt upsampler; Flux3 Mix blends the two encodings position by position at weights 1 - t and t, then the model samples at 16 euler/simple steps, cfg 1, 1024x1024 (1:1 only, no steps input). t is fixed at 0.5, the even mix and the only value the Generated Horror blind rounds tested. Write prompt_1 and prompt_2 as two captions of one scene: the same framing, setting, lighting and style words in the same order, with only the subject phrase and its words changed; about 40 words each, close in length. Both must pad to one length or the render fails, which always holds at 72 prompt tokens (roughly 50 words) or fewer each. Do not type '[[' or ']]'. These are the rounds' settings: the Qwen3-VL 4B bf16 text encoder and no upsampler. Untested: seeds other than 101, 202 and 303, the prompt upsampler, the int8 encoder, and other sizes or step counts. Needs the Flux3 Steer pack (comfyui-flux3-steer) loaded in ComfyUI, and ComfyUI 0.45.0 (commit b894a86), the version the pack is pinned to and the rounds rendered on. Fits a 16 GB GPU: ComfyUI loads the 8.9 GB bf16 encoder and the 5.8 GB diffusion model one at a time. It declares BFL's flux2-vae.safetensors, the file the rounds loaded, while the other Klein templates declare Comfy-Org's file under the same name; presence is checked by filename, so an existing flux2-vae.safetensors is kept as is. ~15 GB of model downloads; run check_requirements / download_models first. Weights are gated on Hugging Face under the FLUX Kommunity License (free commercial use only below US$5M annual revenue): accept the license at huggingface.co/black-forest-labs/flux-3-image-klein-comfy and set HF_TOKEN before download_models.",
+  "description": "FLUX 3 Image Klein text-to-image, step-distilled checkpoint, with Flux3 Mix from the Flux3 Steer pack (comfyui-flux3-steer): one image that mixes two captions of one scene, such as a figure that is two subjects at once. Each caption is encoded verbatim by Flux3 Encode Marked, with no prompt upsampler; Flux3 Mix blends the two encodings position by position at weights 1 - t and t, then the model samples at 16 euler/simple steps, cfg 1, 1024x1024 (1:1 only, no steps input). Optional t (0 to 1, at most two decimals, default 0.5) sets the mix: 0.5 is the even mix and the only value the Generated Horror blind rounds tested; 0 and 1 are not mixes. Write prompt_1 and prompt_2 as two captions of one scene: the same framing, setting, lighting and style words in the same order, with only the subject phrase and its words changed; about 40 words each, close in length. Both must pad to one length or the render fails, which always holds at 72 prompt tokens (roughly 50 words) or fewer each. Do not type '[[' or ']]'. These are the rounds' settings: the Qwen3-VL 4B bf16 text encoder and no upsampler. Untested: t other than 0.5, seeds other than 101, 202 and 303, the prompt upsampler, the int8 encoder, and other sizes or step counts. Needs the Flux3 Steer pack (comfyui-flux3-steer) loaded in ComfyUI, and ComfyUI 0.45.0 (commit b894a86), the version the pack is pinned to and the rounds rendered on. Fits a 16 GB GPU: ComfyUI loads the 8.9 GB bf16 encoder and the 5.8 GB diffusion model one at a time. It declares BFL's flux2-vae.safetensors, the file the rounds loaded, while the other Klein templates declare Comfy-Org's file under the same name; presence is checked by filename, so an existing flux2-vae.safetensors is kept as is. ~15 GB of model downloads; run check_requirements / download_models first. Weights are gated on Hugging Face under the FLUX Kommunity License (free commercial use only below US$5M annual revenue): accept the license at huggingface.co/black-forest-labs/flux-3-image-klein-comfy and set HF_TOKEN before download_models.",
   "backend": "local",
   "output_keys": [
     "images"
@@ -25,6 +25,18 @@
       "field": "seed",
       "type": "optional",
       "description": "Sampler seed, for reproducing an earlier generation. Omit it and a fresh random seed is used on every submission. The rounds tested seeds 101, 202 and 303 only."
+    },
+    "t": {
+      "node_id": "18",
+      "field": "values",
+      "type": "optional",
+      "input_type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "decimals": 2,
+      "default": 0.5,
+      "as_string": true,
+      "description": "The mix weight, one number from 0 to 1 with at most two decimal places (default 0.5); not a list. Flux3 Mix weights prompt_1 by 1 - t and prompt_2 by t, position by position. 0.5 is the even mix and the only value the Generated Horror blind rounds tested; 0.25 and 0.75 have only the owner's open strip picks behind them. Neither end is a mix: 0 renders prompt_1 alone, and 1 renders prompt_2's encoding with prompt_1's metadata."
     }
   },
   "aspect_ratios": {

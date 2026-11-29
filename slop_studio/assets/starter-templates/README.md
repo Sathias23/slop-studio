@@ -60,6 +60,36 @@ doesn't declare is a terminal `invalid_inputs` error naming the supported set. B
 `get_template` returns the sidecar verbatim, the options and their descriptions are
 self-documenting to the caller.
 
+## Number inputs
+
+An input declaring `"input_type": "number"` takes one number in a declared range. It is how
+the Flux3 Mix template exposes `t`, which Flux3 Values reads from a STRING widget that would
+otherwise accept anything, including a comma-separated list (a strip of renders).
+
+```json
+"t": {
+  "node_id": "18", "field": "values",
+  "type": "optional", "input_type": "number",
+  "minimum": 0, "maximum": 1, "decimals": 2,
+  "default": 0.5, "as_string": true
+}
+```
+
+- `minimum` / `maximum` — required, inclusive bounds (`minimum <= maximum`).
+- `decimals` — optional, the most decimal places a value may have (`0` means whole numbers).
+- `as_string` — optional; `true` writes the value as plain decimal text (`"0.37"`), for a
+  STRING widget. Otherwise an integral value is written as an `int` and any other as a `float`.
+- `default` — optional, written when the caller omits the input (or passes `null`); it must
+  itself be in range. Without one, the workflow's shipped value stays.
+
+The caller may send an `int`/`float` or a string holding one plain decimal (`0.37` or
+`"0.37"`). Anything else — out of range, too many decimal places, a list such as
+`"0.25, 0.75"`, an exponent, words, `true`, `NaN`, infinity — is a terminal `invalid_inputs`
+error naming the allowed range, returned before any image upload or `/prompt` POST, on both
+the local and the cloud path. `add_template` / `update_template` refuse a number input with
+missing or non-numeric bounds, `minimum > maximum`, a non-integer or negative `decimals`, a
+non-boolean `as_string` or an out-of-kind `default`.
+
 ## Seeds
 
 `queue_prompt` randomizes every `seed` / `noise_seed` field before submitting, so repeated
