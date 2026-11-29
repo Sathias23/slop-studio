@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+Projects set up with `slop-studio init` before this release keep their earlier copies of the starter templates, so they still have the Klein download links that 404 and no Mix template. Re-run `slop-studio init` in the project to refresh them; it overwrites every starter file of the same name, so copy any starter you edited under a new name first.
+
 ### Added
 
 - **FLUX 3 Image Klein starter templates** — `image_flux3_klein_distilled_t2i`, `image_flux3_klein_distilled_edit_1img`, `image_flux3_klein_distilled_edit_2img`, `image_flux3_klein_base_t2i`, `image_flux3_klein_base_edit_1img` and `image_flux3_klein_base_edit_2img`, all `backend: "local"`, converted from ComfyUI's official `image_flux3_klein_{,distilled_}{t2i,image_edit}` templates (ComfyUI 0.41.0+) for Black Forest Labs' 5.6B open-weights model. They load the int8-convrot checkpoints (`flux3_image_klein_sd_*` step-distilled, 16 euler/simple steps at cfg 1; `flux3_image_klein_base_*` undistilled, 50 steps at cfg 3.5), the Qwen3-VL 4B int8 encoder (`CLIPLoader` type `flux3`) and the Flux 2 VAE. ComfyUI loads them one at a time, so they fit 16 GB VRAM. BFL's Qwen3.5 9B prompt upsampler (`TextGenerate` with the official system prompts, verbatim) sits behind a lazy `ComfySwitchNode` exposed as a `prompt_upsampling` enum, default `on` per BFL's guidance; `off` encodes the prompt verbatim and never loads the upsampler. The text-to-image subgraph is flattened, and its output is sized by a `ResolutionSelector` (8 aspect ratios via `field_map`, `resolution` enum `1mp` / `2mp` / `4mp`). The edit templates feed one or two references (`<ref_image_0>`, `<ref_image_1>`) to `ReferenceMultiLatent`, whose empty latent sizes the output to image 1 (`reference_megapixels`, default 1.0), and also to the upsampler through `BatchImagesNode`. The official templates' bounding-box layout branch, `ImageCompare` and `PreviewAny` nodes are dropped. The official edit templates ship their upsampler system prompt with an extra layer of JSON escaping (literal `\n\n` and `\"`), so the edit templates decode that layer and the upsampler gets real paragraph breaks and quotes, as the text-to-image prompt already does. One deliberate deviation: the base edit templates run at cfg 3.5, which BFL's model card recommends for the base checkpoint; the official edit template uses cfg 1. `model_requirements` points the four BFL files at the gated `black-forest-labs/flux-3-image-klein-comfy` repo with `auth: "huggingface"` and exact `size_bytes`. The VAE reuses the Ideogram 4 starter's Comfy-Org entry, so an existing download is picked up.
@@ -304,7 +308,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Output and templates resolve to the art project dir, not the package dir
 
-[Unreleased]: https://github.com/Sathias23/slop-studio/compare/v0.5.9...HEAD
+[Unreleased]: https://github.com/Sathias23/slop-studio/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Sathias23/slop-studio/compare/v0.5.9...v0.6.0
 [0.5.9]: https://github.com/Sathias23/slop-studio/compare/v0.5.8...v0.5.9
 [0.5.8]: https://github.com/Sathias23/slop-studio/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/Sathias23/slop-studio/compare/v0.5.6...v0.5.7
