@@ -515,6 +515,49 @@ def test_flux3_klein_two_image_edit_feeds_both_references(name):
         assert [node["inputs"][f"images.image{i}"] for i in range(2)] == [[nid, 0] for nid in image_nodes]
 
 
+def test_flux3_klein_mix_runs_the_rounds_single_cell_graph():
+    """The Mix template is the Generated Horror rounds' single-cell path: the
+    pack's three classes, both captions encoded verbatim (no upsampler), t
+    fixed at 0.5 in Flux3 Values, and the rounds' fixed sampler settings."""
+    meta, workflow = _load_starter("image_flux3_klein_distilled_mix2")
+    classes = [node["class_type"] for node in workflow.values()]
+
+    assert classes.count("Flux3EncodeMarked") == 2
+    assert {"Flux3Values", "Flux3Mix"} <= set(classes)
+    assert not {"TextGenerate", "ComfySwitchNode", "Flux3Strip"} & set(classes)
+    assert workflow["2"]["inputs"]["clip_name"] == "qwen3vl_4b_bf16.safetensors"
+
+    assert workflow["18"]["inputs"]["values"] == "0.5"
+    assert workflow["18"]["inputs"]["pairing"] == "mix2"
+    mix = workflow["13"]["inputs"]
+    assert (mix["weight_1"], mix["weight_2"]) == (["18", 0], ["18", 1])
+    assert (mix["conditioning_1"], mix["conditioning_2"]) == (["4", 0], ["10", 0])
+
+    sampler = workflow["7"]["inputs"]
+    assert (sampler["steps"], sampler["cfg"], sampler["sampler_name"], sampler["scheduler"]) == (
+        16,
+        1,
+        "euler",
+        "simple",
+    )
+    assert sampler["positive"] == ["13", 0]
+
+    declared = {entry["filename"]: entry for entry in meta["model_requirements"]}
+    loaded = {
+        node["inputs"][field]
+        for node in workflow.values()
+        for field in ("unet_name", "clip_name", "vae_name")
+        if field in node["inputs"]
+    }
+    assert loaded == set(declared)
+    for entry in declared.values():
+        assert "/black-forest-labs/" in entry["url"], entry["filename"]
+        assert entry.get("auth") == "huggingface", entry["filename"]
+
+    assert set(meta["inputs"]) == {"prompt_1", "prompt_2", "seed"}
+    assert list(meta["aspect_ratios"]) == ["1:1"]
+
+
 @pytest.mark.parametrize("name", FLUX3_API_TEMPLATES)
 def test_flux3_api_templates_offer_every_fixed_aspect_ratio(name):
     """aspect_ratios mirrors the node's combo minus 'auto', which is what an
