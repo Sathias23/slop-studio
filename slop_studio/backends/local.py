@@ -18,6 +18,7 @@ from PIL import Image
 from slop_studio.backends.base import Backend
 from slop_studio.config import COMFYUI_URL, OUTPUT_DIR, TEMPLATES_DIR, get_comfy_cloud_api_key
 from slop_studio.errors import terminal_error, transient_error
+from slop_studio.templates import number_input_value, parse_number_input
 
 logger = logging.getLogger(__name__)
 
@@ -356,6 +357,38 @@ def _resolve_enum_inputs(meta_inputs: dict, user_inputs: dict) -> tuple[dict, li
     return effective, patches
 
 
+def _resolve_number_inputs(meta_inputs: dict, user_inputs: dict) -> dict:
+    """Check ``input_type: "number"`` inputs and turn them into injectable values.
+
+    Each value must be one number (an ``int``/``float``, or a string holding
+    one plain decimal) within the input's ``minimum``/``maximum`` and with at
+    most ``decimals`` decimal places — see ``templates.parse_number_input``.
+    It is written as plain decimal text when the input declares
+    ``as_string`` (a STRING widget such as Flux3 Values' ``values``), else as
+    an ``int``/``float``. An omitted (or ``null``) input takes the declared
+    ``default``; without one the workflow's own value stays.
+
+    Returns the effective inputs. Raises ``ValueError`` naming the allowed
+    range for an out-of-kind value — that's user input, and the callers turn
+    it into a terminal ``invalid_inputs`` error before anything is posted.
+    """
+    effective = dict(user_inputs)
+
+    for input_name, input_def in meta_inputs.items():
+        if not isinstance(input_def, dict) or input_def.get("input_type") != "number":
+            continue
+        value = user_inputs.get(input_name)
+        if value is None:
+            value = input_def.get("default")
+        if value is None:
+            effective.pop(input_name, None)
+            continue
+        parsed = parse_number_input(input_name, value, input_def)
+        effective[input_name] = number_input_value(parsed, input_def)
+
+    return effective
+
+
 def _apply_patches(workflow: dict, patches: list[dict]) -> None:
     """Write enum-option patches into the workflow in-place.
 
@@ -593,9 +626,12 @@ async def queue_prompt(template_name: str, inputs: dict, aspect_ratio: str | Non
             )
 
     # Enum inputs expand into concrete field values plus extra node patches
-    # before injection, so a style choice can also rewrite the prompt.
+    # before injection, so a style choice can also rewrite the prompt. Number
+    # inputs are range-checked here too, so an out-of-kind value is refused
+    # before any image upload or /prompt POST.
     try:
         inputs, patches = _resolve_enum_inputs(meta_inputs, inputs)
+        inputs = _resolve_number_inputs(meta_inputs, inputs)
     except ValueError as exc:
         return _err("invalid_inputs", str(exc))
 

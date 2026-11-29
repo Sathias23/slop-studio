@@ -551,7 +551,9 @@ async def queue_prompt(
     randomized. A template may also declare enum inputs (get_template lists
     each option) — one choice can set several workflow fields at once, such
     as the Krea-2 style LoRAs, which also append their trigger word to the
-    prompt.
+    prompt. A number input (get_template shows its minimum, maximum and
+    decimals) takes one number, such as 0.37 or "0.37"; a value out of
+    range, too precise or not a single number is refused before submission.
 
     Optional aspect_ratio overrides the default resolution (e.g., "16:9",
     "9:16", "1:1"). Use get_template to see supported aspect ratios.

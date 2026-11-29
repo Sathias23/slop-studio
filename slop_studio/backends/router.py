@@ -72,6 +72,7 @@ from slop_studio.backends.local import (
     _provenance,
     _randomize_seeds,
     _resolve_enum_inputs,
+    _resolve_number_inputs,
     generate_thumbnail,
 )
 from slop_studio.config import (
@@ -337,6 +338,7 @@ async def _prepare_and_submit(
 
     try:
         inputs, patches = _resolve_enum_inputs(meta_inputs, inputs)
+        inputs = _resolve_number_inputs(meta_inputs, inputs)
     except ValueError as exc:
         return terminal_error("invalid_inputs", str(exc), backend=backend.name)
 

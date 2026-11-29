@@ -1827,6 +1827,138 @@ async def test_non_string_enum_choice_returns_terminal_error(enum_templates, cho
     assert result["retry_suggested"] is False
 
 
+# ── number inputs ──
+
+NUMBER_WORKFLOW = {
+    **SAMPLE_WORKFLOW,
+    "18": {"class_type": "Flux3Values", "inputs": {"values": "0.5", "pairing": "mix2"}},
+}
+
+NUMBER_META = {
+    **SAMPLE_META,
+    "name": "number_template",
+    "inputs": {
+        **SAMPLE_META["inputs"],
+        "t": {
+            "node_id": "18",
+            "field": "values",
+            "type": "optional",
+            "input_type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "decimals": 2,
+            "default": 0.5,
+            "as_string": True,
+            "description": "Mix weight",
+        },
+    },
+}
+
+
+@pytest.fixture
+def number_templates(templates_dir):
+    write_template(templates_dir, "number_template", NUMBER_WORKFLOW, NUMBER_META)
+    return templates_dir
+
+
+async def _submit_number(inputs, template="number_template"):
+    """Queue a number-input template and return the workflow ComfyUI received."""
+    respx.post(f"{COMFYUI_URL}/prompt").mock(
+        return_value=httpx.Response(200, json={"prompt_id": "abc-123", "number": 1, "node_errors": {}})
+    )
+    result = await slop_studio.comfyui.queue_prompt(template, inputs)
+    if result["status"] != "success":
+        return result
+    return json.loads(respx.calls.last.request.content)["prompt"]
+
+
+@pytest.mark.anyio
+@respx.mock
+@pytest.mark.parametrize(
+    "t, expected",
+    [(0, "0"), (1, "1"), (0.37, "0.37"), ("0.37", "0.37"), (0.5, "0.5")],
+)
+async def test_number_input_in_range_is_injected_as_one_string(number_templates, t, expected):
+    workflow = await _submit_number({"prompt": "a barn", "t": t})
+
+    assert workflow["18"]["inputs"]["values"] == expected
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_omitted_number_input_injects_its_default(number_templates):
+    workflow = await _submit_number({"prompt": "a barn"})
+
+    assert workflow["18"]["inputs"]["values"] == "0.5"
+
+
+@pytest.mark.anyio
+@respx.mock
+@pytest.mark.parametrize(
+    "t",
+    [1.5, -0.1, 0.333, "0.25, 0.75", "abc", True, [0.5], float("nan"), "inf"],
+)
+async def test_out_of_kind_number_input_is_refused_before_any_post(number_templates, t):
+    result = await _submit_number({"prompt": "a barn", "t": t})
+
+    assert result["status"] == "error"
+    assert result["error_type"] == "invalid_inputs"
+    assert result["retry_suggested"] is False
+    assert result["error"].startswith("Input 't' must be a number from 0 to 1 with at most 2 decimal places, got ")
+    assert not respx.calls
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_out_of_kind_number_input_is_refused_before_an_image_upload(templates_dir, tmp_path):
+    """Refusal comes before _inject_inputs, so an image input is never uploaded."""
+    from PIL import Image
+
+    image = tmp_path / "ref.png"
+    Image.new("RGB", (8, 8)).save(image)
+    workflow = {**NUMBER_WORKFLOW, "9": {"class_type": "LoadImage", "inputs": {"image": ""}}}
+    meta = {
+        **NUMBER_META,
+        "inputs": {
+            **NUMBER_META["inputs"],
+            "image": {"node_id": "9", "field": "image", "type": "required", "input_type": "image"},
+        },
+    }
+    write_template(templates_dir, "number_template", workflow, meta)
+    respx.post(f"{COMFYUI_URL}/upload/image").mock(
+        return_value=httpx.Response(200, json={"name": "ref.png", "subfolder": "", "type": "input"})
+    )
+
+    result = await _submit_number({"prompt": "a barn", "image": str(image), "t": 1.5})
+
+    assert result["error_type"] == "invalid_inputs"
+    assert not respx.calls
+
+
+@pytest.mark.anyio
+@respx.mock
+@pytest.mark.parametrize("t, expected", [(0.37, "0.37"), (None, "0.5")])
+async def test_mix_starter_writes_t_into_flux3_values(templates_dir, t, expected):
+    """The shipped Mix template, queued at t 0.37 and with t omitted."""
+    import shutil
+    from pathlib import Path
+
+    starter_dir = Path(__file__).resolve().parent.parent / "slop_studio" / "assets" / "starter-templates"
+    name = "image_flux3_klein_distilled_mix2"
+    for suffix in (".json", ".meta.json"):
+        shutil.copy(starter_dir / f"{name}{suffix}", templates_dir / f"{name}{suffix}")
+
+    inputs = {"prompt_1": "a clown in a barn", "prompt_2": "an alien in a barn", "seed": 101}
+    if t is not None:
+        inputs["t"] = t
+    workflow = await _submit_number(inputs, template=name)
+
+    assert workflow["18"]["class_type"] == "Flux3Values"
+    assert workflow["18"]["inputs"]["values"] == expected
+    assert workflow["18"]["inputs"]["pairing"] == "mix2"
+    assert workflow["7"]["inputs"]["seed"] == 101
+
+
 # ===========================================================================
 # A missing custom node pack and a node's refusal come back as clear errors.
 # ===========================================================================
