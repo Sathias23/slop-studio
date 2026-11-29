@@ -112,7 +112,7 @@
     {
       "filename": "flux3_image_klein_base_int8_convrot.safetensors",
       "subfolder": "diffusion_models",
-      "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/diffusion_models/flux3_image_klein_base_int8_convrot.safetensors",
+      "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/diffusion_models/flux3-image-klein-base-int8-convrot.safetensors",
       "size_bytes": 5807427339,
       "auth": "huggingface"
     },

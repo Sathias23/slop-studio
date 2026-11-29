@@ -1,5 +1,6 @@
 import importlib
 import json
+import os
 
 import pytest
 
@@ -1727,3 +1728,53 @@ async def test_add_template_accepts_enum_without_prompt_input_when_no_prompt_tex
     result = await slop_studio.templates.add_template("ok_enum_no_target", SAMPLE_WORKFLOW, meta)
 
     assert result["status"] == "success"
+
+
+_BFL_HF_PREFIX = "https://huggingface.co/black-forest-labs/"
+
+
+def _starter_bfl_hf_urls():
+    """Map each (repo_id, revision) to {path: [declaring template, ...]} for every
+    black-forest-labs Hugging Face ``resolve`` URL a shipped starter declares."""
+    from pathlib import Path
+
+    starter_dir = Path(__file__).resolve().parent.parent / "slop_studio" / "assets" / "starter-templates"
+    repos = {}
+    for meta_path in sorted(starter_dir.glob("*.meta.json")):
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        for req in meta.get("model_requirements") or []:
+            url = req.get("url", "")
+            if not url.startswith(_BFL_HF_PREFIX):
+                continue
+            org, repo, kind, revision, path = url.removeprefix("https://huggingface.co/").split("/", 4)
+            assert kind == "resolve", f"{meta_path.name}: expected a /resolve/ URL, got {url}"
+            files = repos.setdefault((f"{org}/{repo}", revision), {})
+            files.setdefault(path, []).append(meta_path.name.removesuffix(".meta.json"))
+    return repos
+
+
+@pytest.mark.skipif(not os.environ.get("HF_TOKEN"), reason="needs HF_TOKEN for the gated black-forest-labs repos")
+def test_starter_bfl_huggingface_urls_name_existing_files():
+    """Network check: every black-forest-labs Hugging Face URL a starter template
+    declares must name a file that exists in that repo. A typo'd filename only
+    surfaces as a 404 at download time, so list each repo's tree and compare."""
+    import httpx
+
+    repos = _starter_bfl_hf_urls()
+    assert repos, "expected at least one starter to declare a black-forest-labs Hugging Face URL"
+
+    headers = {"Authorization": f"Bearer {os.environ['HF_TOKEN']}"}
+    missing = []
+    for (repo_id, revision), files in repos.items():
+        existing = set()
+        url = f"https://huggingface.co/api/models/{repo_id}/tree/{revision}?recursive=true"
+        while url:  # the tree API pages large listings through a Link: rel="next" header
+            response = httpx.get(url, headers=headers, timeout=30.0)
+            response.raise_for_status()
+            existing.update(entry["path"] for entry in response.json() if entry.get("type") == "file")
+            url = response.links.get("next", {}).get("url")
+        for path, templates in files.items():
+            if path not in existing:
+                missing.append(f"{repo_id}@{revision}/{path} (declared by {', '.join(templates)})")
+
+    assert not missing, "starter templates point at files missing from Hugging Face:\n" + "\n".join(missing)
