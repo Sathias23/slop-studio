@@ -1825,3 +1825,295 @@ async def test_non_string_enum_choice_returns_terminal_error(enum_templates, cho
     assert result["status"] == "error"
     assert result["error_type"] == "invalid_inputs"
     assert result["retry_suggested"] is False
+
+
+# ===========================================================================
+# A missing custom node pack and a node's refusal come back as clear errors.
+# ===========================================================================
+
+MIX_WORKFLOW = {
+    **SAMPLE_WORKFLOW,
+    "4": {"class_type": "Flux3EncodeMarked", "inputs": {"text": "", "clip": ["2", 0]}},
+    "10": {"class_type": "Flux3EncodeMarked", "inputs": {"text": "", "clip": ["2", 0]}},
+    "18": {"class_type": "Flux3Values", "inputs": {"mode": "mix2", "t": 0.5}},
+    "13": {"class_type": "Flux3Mix", "inputs": {"a": ["4", 0], "b": ["10", 0], "weights": ["18", 0]}},
+}
+
+MISSING_PACK_BODY = {
+    "error": {
+        "type": "missing_node_type",
+        "message": "Node 'Flux3EncodeMarked' not found. The custom node may not be installed.",
+        "details": "Node ID '#4'",
+        "extra_info": {"node_id": "4", "class_type": "Flux3EncodeMarked", "node_title": "Flux3EncodeMarked"},
+    },
+    "node_errors": {},
+}
+
+
+def _assert_missing_pack_error(result):
+    assert result["status"] == "error"
+    assert result["error_type"] == "invalid_workflow"
+    assert result["retry_suggested"] is False
+    assert "prompt_id" not in result
+    message = result["error"]
+    for class_type in ("Flux3EncodeMarked", "Flux3Mix", "Flux3Values"):
+        assert class_type in message
+    assert "Flux3 Steer pack (comfyui-flux3-steer)" in message
+    assert "custom_nodes" in message
+    assert "restart ComfyUI" in message
+    assert "node #4" in message
+    # Pack classes the workflow does not use are not listed.
+    assert "Flux3Swap" not in message
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_queue_prompt_missing_pack_names_classes_and_pack(templates_dir):
+    write_template(templates_dir, "mix_template", MIX_WORKFLOW, SAMPLE_META)
+    respx.post(f"{COMFYUI_URL}/prompt").mock(return_value=httpx.Response(400, json=MISSING_PACK_BODY))
+    result = await slop_studio.comfyui.queue_prompt("mix_template", {"prompt": "hello"})
+    _assert_missing_pack_error(result)
+    assert result["error"] == (
+        "ComfyUI has no node class 'Flux3EncodeMarked' (node #4). "
+        "This workflow uses Flux3EncodeMarked, Flux3Mix, Flux3Values from the Flux3 Steer pack "
+        "(comfyui-flux3-steer): install it under ComfyUI's custom_nodes and restart ComfyUI so it loads."
+    )
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_local_backend_submit_missing_pack_names_classes_and_pack(templates_dir):
+    import slop_studio.backends.local as _local
+
+    respx.post(f"{_local.COMFYUI_URL}/prompt").mock(return_value=httpx.Response(400, json=MISSING_PACK_BODY))
+    result = await _local.LocalBackend().submit(json.loads(json.dumps(MIX_WORKFLOW)))
+    _assert_missing_pack_error(result)
+    assert result["backend"] == "local"
+
+
+UNKNOWN_CLASS_BODY = {
+    "error": {
+        "type": "missing_node_type",
+        "message": "Node 'FooNode' not found. The custom node may not be installed.",
+        "details": "Node ID '#7'",
+        "extra_info": {"node_id": "7", "class_type": "FooNode", "node_title": "FooNode"},
+    },
+    "node_errors": {},
+}
+UNKNOWN_CLASS_ERROR = (
+    "ComfyUI has no node class 'FooNode' (node #7). Its custom node pack is not installed or not loaded in ComfyUI."
+)
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_queue_prompt_unknown_class_without_known_pack(sample_templates):
+    respx.post(f"{COMFYUI_URL}/prompt").mock(return_value=httpx.Response(400, json=UNKNOWN_CLASS_BODY))
+    result = await slop_studio.comfyui.queue_prompt("test_template", {"prompt": "hello"})
+    assert result["status"] == "error"
+    assert result["error_type"] == "invalid_workflow"
+    assert result["retry_suggested"] is False
+    assert result["error"] == UNKNOWN_CLASS_ERROR
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_local_backend_submit_unknown_class_without_known_pack(templates_dir):
+    import slop_studio.backends.local as _local
+
+    respx.post(f"{_local.COMFYUI_URL}/prompt").mock(return_value=httpx.Response(400, json=UNKNOWN_CLASS_BODY))
+    result = await _local.LocalBackend().submit(dict(SAMPLE_WORKFLOW))
+    assert result["status"] == "error"
+    assert result["error_type"] == "invalid_workflow"
+    assert result["retry_suggested"] is False
+    assert result["error"] == UNKNOWN_CLASS_ERROR
+
+
+@pytest.mark.anyio
+@respx.mock
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Invalid workflow " + "x" * 600,
+        json.dumps({"error": {"type": "prompt_outputs_failed_validation", "message": "y" * 600}}),
+        json.dumps(["not", "a", "dict"]),
+        json.dumps({"error": {"type": "missing_node_type", "extra_info": "oops"}}),
+    ],
+)
+async def test_queue_prompt_other_400_keeps_raw_body_cut_at_500(sample_templates, body):
+    respx.post(f"{COMFYUI_URL}/prompt").mock(return_value=httpx.Response(400, text=body))
+    result = await slop_studio.comfyui.queue_prompt("test_template", {"prompt": "hello"})
+    assert result["error_type"] == "invalid_workflow"
+    assert result["retry_suggested"] is False
+    assert result["error"] == f"ComfyUI rejected the workflow: {body[:500]}"
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_local_backend_submit_other_400_keeps_raw_body(templates_dir):
+    import slop_studio.backends.local as _local
+
+    respx.post(f"{_local.COMFYUI_URL}/prompt").mock(return_value=httpx.Response(400, text="Invalid workflow"))
+    result = await _local.LocalBackend().submit(dict(SAMPLE_WORKFLOW))
+    assert result["error_type"] == "invalid_workflow"
+    assert result["retry_suggested"] is False
+    assert result["error"] == "ComfyUI rejected the workflow: Invalid workflow"
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_local_backend_submit_503_stays_transient(templates_dir):
+    import slop_studio.backends.local as _local
+
+    respx.post(f"{_local.COMFYUI_URL}/prompt").mock(return_value=httpx.Response(503, json=MISSING_PACK_BODY))
+    result = await _local.LocalBackend().submit(dict(MIX_WORKFLOW))
+    assert result["error_type"] == "unreachable"
+    assert result["retry_suggested"] is True
+
+
+MIX_REFUSAL_MESSAGE = (
+    "prompt 2: the caption pads to 160 tokens but prompt 1 pads to 80, so a positional mix needs "
+    "prompts of equal length. "
+    + "Both captions are padded to a multiple of 80 tokens before mixing. " * 6
+    + "Fix: give prompt 2 the same length as prompt 1 (cut it to 72 prompt tokens or fewer)."
+)
+
+HISTORY_REFUSED = {
+    "abc-123": {
+        "outputs": {},
+        "status": {
+            "status_str": "error",
+            "completed": True,
+            "messages": [
+                ["execution_start", {"prompt_id": "abc-123"}],
+                [
+                    "execution_error",
+                    {
+                        "prompt_id": "abc-123",
+                        "node_id": "13",
+                        "node_type": "Flux3Mix",
+                        "executed": ["1", "2", "4", "10", "18"],
+                        "exception_message": MIX_REFUSAL_MESSAGE + "\n",
+                        "exception_type": "ValueError",
+                        "traceback": ["Traceback (most recent call last):\n", "..."],
+                        "current_inputs": {},
+                        "current_outputs": {},
+                    },
+                ],
+            ],
+        },
+    }
+}
+
+EXPECTED_REFUSAL = f"Job failed in node #13 (Flux3Mix): ValueError: {MIX_REFUSAL_MESSAGE}"
+REFUSAL_FIX_TAIL = "Fix: give prompt 2 the same length as prompt 1 (cut it to 72 prompt tokens or fewer)."
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_check_job_node_refusal_carries_full_message(templates_dir):
+    assert len(MIX_REFUSAL_MESSAGE) > 500
+    respx.get(f"{COMFYUI_URL}/history/abc-123").mock(return_value=httpx.Response(200, json=HISTORY_REFUSED))
+    result = await slop_studio.comfyui.check_job("abc-123")
+    assert result["status"] == "error"
+    assert result["error_type"] == "generation_failed"
+    assert result["retry_suggested"] is False
+    assert result["error"] == EXPECTED_REFUSAL
+    assert result["error"].endswith(REFUSAL_FIX_TAIL)
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_get_image_node_refusal_carries_full_message(templates_dir, output_dir):
+    respx.get(f"{COMFYUI_URL}/history/abc-123").mock(return_value=httpx.Response(200, json=HISTORY_REFUSED))
+    view = respx.get(f"{COMFYUI_URL}/view")
+    result = await slop_studio.comfyui.get_image("abc-123")
+    assert result["error_type"] == "generation_failed"
+    assert result["retry_suggested"] is False
+    assert result["error"] == EXPECTED_REFUSAL
+    assert not view.called
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_check_next_job_reports_node_refusal_on_first_poll(templates_dir, monkeypatch):
+    import slop_studio.backends.local as _local
+
+    sleep_calls = []
+
+    async def mock_sleep(seconds):
+        sleep_calls.append(seconds)
+
+    monkeypatch.setattr(_local.asyncio, "sleep", mock_sleep)
+    route = respx.get(f"{_local.COMFYUI_URL}/history/abc-123").mock(
+        return_value=httpx.Response(200, json=HISTORY_REFUSED)
+    )
+    result = await _local.check_next_job(["abc-123"], wait=30)
+    assert route.call_count == 1
+    assert sleep_calls == []
+    assert result["status"] == "completed"
+    assert result["remaining"] == []
+    assert result["failed"] == [
+        {
+            "prompt_id": "abc-123",
+            "error": EXPECTED_REFUSAL,
+            "error_type": "generation_failed",
+            "retry_suggested": False,
+        }
+    ]
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_check_next_job_legacy_failure_is_retried_before_report(templates_dir, monkeypatch):
+    import slop_studio.backends.local as _local
+
+    async def mock_sleep(seconds):
+        return None
+
+    monkeypatch.setattr(_local.asyncio, "sleep", mock_sleep)
+    route = respx.get(f"{_local.COMFYUI_URL}/history/abc-123").mock(
+        return_value=httpx.Response(200, json=HISTORY_FAILED)
+    )
+    first = await _local.check_next_job(["abc-123"], wait=0)
+    assert first["failed"] == []
+    assert first["remaining"] == ["abc-123"]
+
+    result = await _local.check_next_job(["abc-123"], wait=30)
+    assert route.call_count == 1 + _local.MAX_FAILURE_RETRIES
+    assert result["failed"][0]["error_type"] == "generation_failed"
+    assert result["failed"][0]["retry_suggested"] is False
+    assert result["failed"][0]["error"].startswith("Job failed: {")
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        (
+            {"node_id": "13", "node_type": "Flux3Mix", "exception_type": "ValueError", "exception_message": " \n"},
+            "Job failed in node #13 (Flux3Mix): ValueError",
+        ),
+        ({"node_id": "13", "node_type": "Flux3Mix", "exception_message": ""}, "Job failed in node #13 (Flux3Mix)"),
+    ],
+)
+def test_node_refusal_with_empty_message_has_no_dangling_colon(detail, expected):
+    import slop_studio.backends.local as _local
+
+    assert _local._format_node_refusal(detail) == expected
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_legacy_execution_error_keeps_str_cut_at_500(templates_dir):
+    import slop_studio.backends.local as _local
+
+    detail = {"message": "z" * 800, "node_id": "3"}
+    history = {
+        "abc-123": {
+            "outputs": {},
+            "status": {"status_str": "error", "completed": True, "messages": [["execution_error", detail]]},
+        }
+    }
+    respx.get(f"{_local.COMFYUI_URL}/history/abc-123").mock(return_value=httpx.Response(200, json=history))
+    result = await _local._fetch_job_status("abc-123")
+    assert result == {"state": "failed", "error": f"Job failed: {str(detail)[:500]}"}

@@ -575,7 +575,10 @@ async def check_next_job(prompt_ids: list[str], wait: int = 0) -> dict:
 
     Accepts a list of prompt_ids from previous queue_prompt calls. Polls all
     jobs each cycle and collects every job that finishes within the wait window.
-    Failed jobs are retried up to 3 times before being reported.
+    Failed jobs are retried up to 3 times before being reported, except a
+    node exception (such as a custom node pack refusing its input), which is
+    reported at once with its full message, because a failed history entry
+    does not change on a later poll.
 
     Returns completed jobs (with outputs), failed jobs (with errors), and
     remaining prompt_ids still in progress. The caller should call get_image
