@@ -1,0 +1,187 @@
+{
+  "1": {
+    "inputs": {
+      "unet_name": "flux3_image_klein_sd_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model"
+    }
+  },
+  "2": {
+    "inputs": {
+      "clip_name": "qwen3vl_4b_bf16.safetensors",
+      "type": "flux3",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP (Qwen3-VL 4B bf16, the encoder the rounds ran)"
+    }
+  },
+  "3": {
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "4": {
+    "inputs": {
+      "text": "a flash photograph of a grinning circus clown standing beside an old red barn at night, cracked white greasepaint, a red smile, a lantern in one hand, tall dry grass, harsh light, black sky",
+      "clip": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "Flux3EncodeMarked",
+    "_meta": {
+      "title": "Prompt 1 (prompt_1, encoded verbatim)"
+    }
+  },
+  "10": {
+    "inputs": {
+      "text": "a flash photograph of a grey-skinned alien standing beside an old red barn at night, huge black almond eyes, a thin slit mouth, a lantern in one hand, tall dry grass, harsh light, black sky",
+      "clip": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "Flux3EncodeMarked",
+    "_meta": {
+      "title": "Prompt 2 (prompt_2, encoded verbatim)"
+    }
+  },
+  "18": {
+    "inputs": {
+      "values": "0.5",
+      "pairing": "mix2",
+      "label": "t"
+    },
+    "class_type": "Flux3Values",
+    "_meta": {
+      "title": "Flux3 Values (t; mix2 gives weights 1 - t and t)"
+    }
+  },
+  "13": {
+    "inputs": {
+      "weight_1": [
+        "18",
+        0
+      ],
+      "weight_2": [
+        "18",
+        1
+      ],
+      "mode": "positional",
+      "weight_3": 0,
+      "weight_4": 0,
+      "conditioning_1": [
+        "4",
+        0
+      ],
+      "tokens_1": [
+        "4",
+        1
+      ],
+      "conditioning_2": [
+        "10",
+        0
+      ],
+      "tokens_2": [
+        "10",
+        1
+      ]
+    },
+    "class_type": "Flux3Mix",
+    "_meta": {
+      "title": "Flux3 Mix (positional, weights from Flux3 Values)"
+    }
+  },
+  "5": {
+    "inputs": {
+      "text": "",
+      "clip": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Negative (empty, unused at CFG 1)"
+    }
+  },
+  "6": {
+    "inputs": {
+      "width": 1024,
+      "height": 1024,
+      "batch_size": 1
+    },
+    "class_type": "EmptyFlux2LatentImage",
+    "_meta": {
+      "title": "Empty Flux 2 Latent"
+    }
+  },
+  "7": {
+    "inputs": {
+      "seed": 101,
+      "steps": 16,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1,
+      "model": [
+        "1",
+        0
+      ],
+      "positive": [
+        "13",
+        0
+      ],
+      "negative": [
+        "5",
+        0
+      ],
+      "latent_image": [
+        "6",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "KSampler"
+    }
+  },
+  "8": {
+    "inputs": {
+      "samples": [
+        "7",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "9": {
+    "inputs": {
+      "filename_prefix": "Flux3_Klein_Mix",
+      "images": [
+        "8",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  }
+}

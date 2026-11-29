@@ -1,0 +1,68 @@
+{
+  "name": "image_flux3_klein_distilled_mix2",
+  "model": "flux-3-image-klein-int8-convrot",
+  "description": "FLUX 3 Image Klein text-to-image, step-distilled checkpoint, with Flux3 Mix from the Flux3 Steer pack (comfyui-flux3-steer): one image that mixes two captions of one scene, such as a figure that is two subjects at once. Each caption is encoded verbatim by Flux3 Encode Marked, with no prompt upsampler; Flux3 Mix blends the two encodings position by position at weights 1 - t and t, then the model samples at 16 euler/simple steps, cfg 1, 1024x1024 (1:1 only, no steps input). t is fixed at 0.5, the even mix and the only value the Generated Horror blind rounds tested. Write prompt_1 and prompt_2 as two captions of one scene: the same framing, setting, lighting and style words in the same order, with only the subject phrase and its words changed; about 40 words each, close in length. Both must pad to one length or the render fails, which always holds at 72 prompt tokens (roughly 50 words) or fewer each. Do not type '[[' or ']]'. These are the rounds' settings: the Qwen3-VL 4B bf16 text encoder and no upsampler. Untested: seeds other than 101, 202 and 303, the prompt upsampler, the int8 encoder, and other sizes or step counts. Needs the Flux3 Steer pack (comfyui-flux3-steer) loaded in ComfyUI, and ComfyUI 0.45.0 (commit b894a86), the version the pack is pinned to and the rounds rendered on. Fits a 16 GB GPU: ComfyUI loads the 8.9 GB bf16 encoder and the 5.8 GB diffusion model one at a time. It declares BFL's flux2-vae.safetensors, the file the rounds loaded, while the other Klein templates declare Comfy-Org's file under the same name; presence is checked by filename, so an existing flux2-vae.safetensors is kept as is. ~15 GB of model downloads; run check_requirements / download_models first. Weights are gated on Hugging Face under the FLUX Kommunity License (free commercial use only below US$5M annual revenue): accept the license at huggingface.co/black-forest-labs/flux-3-image-klein-comfy and set HF_TOKEN before download_models.",
+  "backend": "local",
+  "output_keys": [
+    "images"
+  ],
+  "expected_duration": "4-11 seconds on an RTX 4080 once the models are cached; the first run after ComfyUI starts also reads ~15 GB of models from disk",
+  "inputs": {
+    "prompt_1": {
+      "node_id": "4",
+      "field": "text",
+      "type": "required",
+      "description": "The first caption of the scene, encoded verbatim (no prompt upsampler). Aim for about 40 words, close in length to prompt_2, as the rounds' captions were. Both captions must pad to one length, or the render fails; at 72 prompt tokens (roughly 50 words) or fewer each, they always do. Do not type '[[' or ']]'."
+    },
+    "prompt_2": {
+      "node_id": "10",
+      "field": "text",
+      "type": "required",
+      "description": "The second caption: prompt_1's scene with the same framing, setting, lighting and style words in the same order, and only the subject phrase and the words that describe it changed. Encoded verbatim (no prompt upsampler). Aim for about 40 words, close in length to prompt_1. Both captions must pad to one length, or the render fails; at 72 prompt tokens (roughly 50 words) or fewer each, they always do. Do not type '[[' or ']]'."
+    },
+    "seed": {
+      "node_id": "7",
+      "field": "seed",
+      "type": "optional",
+      "description": "Sampler seed, for reproducing an earlier generation. Omit it and a fresh random seed is used on every submission. The rounds tested seeds 101, 202 and 303 only."
+    }
+  },
+  "aspect_ratios": {
+    "1:1": {
+      "width": 1024,
+      "height": 1024
+    }
+  },
+  "resolution_nodes": [
+    {
+      "node_id": "6",
+      "width_field": "width",
+      "height_field": "height"
+    }
+  ],
+  "model_requirements": [
+    {
+      "filename": "flux3_image_klein_sd_int8_convrot.safetensors",
+      "subfolder": "diffusion_models",
+      "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/diffusion_models/flux3-image-klein-int8-convrot.safetensors",
+      "size_bytes": 5827874779,
+      "auth": "huggingface"
+    },
+    {
+      "filename": "qwen3vl_4b_bf16.safetensors",
+      "subfolder": "text_encoders",
+      "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/text_encoders/qwen3vl_4b_bf16.safetensors",
+      "sha256": "f0b24fc5c8d7c0ea6ca909da14c20af5cac53f22506be942c6c956f838b9630f",
+      "size_bytes": 8875719408,
+      "auth": "huggingface"
+    },
+    {
+      "filename": "flux2-vae.safetensors",
+      "subfolder": "vae",
+      "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/vae/flux2-vae.safetensors",
+      "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+      "size_bytes": 336211292,
+      "auth": "huggingface"
+    }
+  ]
+}
