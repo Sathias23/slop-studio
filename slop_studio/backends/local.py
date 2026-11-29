@@ -72,6 +72,82 @@ def _format_partner_nodes(class_types: list[str]) -> str:
     return ", ".join(f"{PARTNER_API_CLASS_LABELS[ct]} ({ct})" for ct in class_types)
 
 
+# Custom node packs a shipped template depends on, keyed by the label an error
+# message names. ComfyUI's /prompt reports only the FIRST class it does not
+# know (``missing_node_type``), so the rest of a pack's classes in the workflow
+# come from this table. Extend it when a template wraps a new pack.
+CUSTOM_NODE_PACKS: dict[str, frozenset[str]] = {
+    "Flux3 Steer pack (comfyui-flux3-steer)": frozenset(
+        {
+            "Flux3Passthrough",
+            "Flux3Dump",
+            "Flux3EncodeMarked",
+            "Flux3Steer",
+            "Flux3BuildDirection",
+            "Flux3SaveDirection",
+            "Flux3LoadDirection",
+            "Flux3Inspect",
+            "Flux3Blend",
+            "Flux3Perturb",
+            "Flux3Mix",
+            "Flux3Swap",
+            "Flux3AlignReport",
+            "Flux3Values",
+            "Flux3Strip",
+        }
+    ),
+}
+
+
+def _rejection_error(response: httpx.Response, workflow: dict) -> dict:
+    """Turn ComfyUI's non-5xx /prompt rejection into a terminal error.
+
+    A ``missing_node_type`` rejection names the unknown class and node and,
+    when the class belongs to a known pack, every class the workflow uses from
+    that pack plus how to install it. Any other body keeps the raw text, cut
+    at 500 characters.
+    """
+    body = response.text
+    fallback = _err("invalid_workflow", f"ComfyUI rejected the workflow: {body[:500]}")
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return fallback
+    error = data.get("error") if isinstance(data, dict) else None
+    if not isinstance(error, dict) or error.get("type") != "missing_node_type":
+        return fallback
+    extra = error.get("extra_info")
+    if not isinstance(extra, dict):
+        return fallback
+    class_type = extra.get("class_type")
+    if not isinstance(class_type, str) or not class_type:
+        return fallback
+
+    node_id = extra.get("node_id")
+    head = f"ComfyUI has no node class '{class_type}'"
+    if node_id not in (None, ""):
+        head += f" (node #{node_id})"
+    head += "."
+
+    workflow_classes = {
+        node.get("class_type")
+        for node in workflow.values()
+        if isinstance(node, dict) and isinstance(node.get("class_type"), str)
+    }
+    for pack, pack_classes in CUSTOM_NODE_PACKS.items():
+        if class_type in pack_classes:
+            used = sorted((workflow_classes & pack_classes) | {class_type})
+            return _err(
+                "invalid_workflow",
+                f"{head} This workflow uses {', '.join(used)} from the {pack}: "
+                "install it under ComfyUI's custom_nodes and restart ComfyUI so it loads.",
+            )
+    return _err(
+        "invalid_workflow",
+        f"{head} Its custom node pack is not installed or not loaded in ComfyUI.",
+    )
+
+
 # ComfyUI groups a node's saved files under a key naming the output kind:
 # SaveImage/PreviewImage use "images", SaveGLB uses "3d" (the TRELLIS.2 and
 # Pixal3D image-to-3D templates), SaveAudio "audio", video nodes "gifs"/"videos".
@@ -561,11 +637,7 @@ async def queue_prompt(template_name: str, inputs: dict, aspect_ratio: str | Non
                 "unreachable",
                 f"ComfyUI returned {exc.response.status_code} at {COMFYUI_URL}",
             )
-        error_body = exc.response.text
-        return _err(
-            "invalid_workflow",
-            f"ComfyUI rejected the workflow: {error_body[:500]}",
-        )
+        return _rejection_error(exc.response, prepared)
     except httpx.TransportError:
         return _trans("unreachable", f"Cannot connect to ComfyUI at {COMFYUI_URL}")
 
@@ -585,6 +657,30 @@ async def queue_prompt(template_name: str, inputs: dict, aspect_ratio: str | Non
     return {"status": "success", "prompt_id": prompt_id, **_provenance(prepared)}
 
 
+def _format_node_refusal(detail: object) -> str | None:
+    """Format a ComfyUI ``execution_error`` payload that names the failing node.
+
+    Returns ``"Job failed in node #N (Class): ExcType: <message>"`` with the
+    node's full ``exception_message``, untruncated, so a pack's ``Fix:`` hint
+    survives. Returns ``None`` for payloads without an ``exception_message``.
+    """
+    if not isinstance(detail, dict):
+        return None
+    message = detail.get("exception_message")
+    if not isinstance(message, str):
+        return None
+    where = "Job failed"
+    node_id = detail.get("node_id")
+    if node_id not in (None, ""):
+        where += f" in node #{node_id}"
+    node_type = detail.get("node_type")
+    if isinstance(node_type, str) and node_type:
+        where += f" ({node_type})"
+    exception_type = detail.get("exception_type")
+    parts = [p for p in (exception_type if isinstance(exception_type, str) else "", message.strip()) if p]
+    return ": ".join([where, *parts])
+
+
 async def _fetch_job_status(prompt_id: str) -> dict:
     """Fetch job status from ComfyUI history API.
 
@@ -592,7 +688,10 @@ async def _fetch_job_status(prompt_id: str) -> dict:
         {"state": "pending"} if prompt_id not in history
         {"state": "running"} if job is in history but not completed
         {"state": "completed", "outputs": {...}} if job finished successfully
-        {"state": "failed", "error": "..."} if job failed
+        {"state": "failed", "error": "..."} if job failed; ``"final": True``
+            is added when any node exception (such as a pack refusing its
+            input) carries an ``exception_message``: a failed history entry
+            does not change on a later poll, so batch polling reports it at once
     """
     async with httpx.AsyncClient(timeout=30.0) as client:
         response = await client.get(f"{COMFYUI_URL}/history/{prompt_id}")
@@ -616,6 +715,9 @@ async def _fetch_job_status(prompt_id: str) -> dict:
         error_msg = "Job failed in ComfyUI"
         for msg in messages:
             if isinstance(msg, list) and len(msg) >= 2 and msg[0] == "execution_error":
+                refusal = _format_node_refusal(msg[1])
+                if refusal is not None:
+                    return {"state": "failed", "error": refusal, "final": True}
                 error_detail = msg[1] if isinstance(msg[1], str) else str(msg[1])
                 error_msg = f"Job failed: {error_detail[:500]}"
                 break
@@ -715,11 +817,15 @@ async def check_next_job(prompt_ids: list[str], wait: int = 0) -> dict:
                 )
             elif result["state"] == "failed":
                 failure_counts[pid] = failure_counts.get(pid, 0) + 1
-                if failure_counts[pid] >= MAX_FAILURE_RETRIES:
+                # Any node exception (such as a pack refusing its input) is
+                # final: a failed history entry does not change on a later poll.
+                if result.get("final") or failure_counts[pid] >= MAX_FAILURE_RETRIES:
                     failed.append(
                         {
                             "prompt_id": pid,
                             "error": result.get("error", "Job failed in ComfyUI"),
+                            "error_type": "generation_failed",
+                            "retry_suggested": False,
                         }
                     )
                 else:
@@ -887,11 +993,7 @@ class LocalBackend(Backend):
                     "unreachable",
                     f"ComfyUI returned {exc.response.status_code} at {COMFYUI_URL}",
                 )
-            error_body = exc.response.text
-            return _err(
-                "invalid_workflow",
-                f"ComfyUI rejected the workflow: {error_body[:500]}",
-            )
+            return _rejection_error(exc.response, workflow)
         except httpx.TransportError:
             return _trans("unreachable", f"Cannot connect to ComfyUI at {COMFYUI_URL}")
 

@@ -10,9 +10,9 @@ Canonical reason codes (by convention — not runtime-enforced):
 - Terminal (``retry_suggested=False``): ``invalid_inputs``, ``invalid_workflow``,
   ``model_not_found``, ``directory_not_found``, ``permission_denied``,
   ``completed_no_output``, ``auth_failed``, ``no_credits``, ``account_issue``,
-  ``rate_limited``.
-- Transient (``retry_suggested=True``): ``unreachable``, ``generation_failed``,
-  ``storage_error``, ``internal_error``.
+  ``rate_limited``, ``generation_failed``.
+- Transient (``retry_suggested=True``): ``unreachable``, ``storage_error``,
+  ``internal_error``.
 
 The optional ``backend`` kwarg tags an error with its originating backend
 (``"local"`` / ``"cloud"``). When omitted or ``None``, the returned dict
