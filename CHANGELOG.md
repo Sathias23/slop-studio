@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Google Nano Banana 3 starter templates**: `api_nano_banana_3_t2i`, `api_nano_banana_3_edit_1img` and `api_nano_banana_3_edit_2img`, all `backend: "local"`, built on the `GeminiNanoBanana3` partner node that ComfyUI v0.47.5 added on release day (Google model `gemini-nano-banana-3`). They're based on ComfyUI's official `api_nano_banana_pro_3_t2i` and `api_nano_banana_pro_3_image_edit` templates. Comfy Cloud runs v0.47.4 and doesn't have the node yet, so they route through the local ComfyUI and bill the Comfy account through `extra_data.api_key_comfy_org`; `GeminiNanoBanana3` joins `PARTNER_API_CLASS_LABELS` for that reason. The node's `resolution` input is a dynamic combo, so the aspect ratio goes out as the dotted `resolution.aspect_ratio` key. All 14 of the node's fixed ratios (8:1 to 1:8) are offered, and an omitted `aspect_ratio` leaves it on `auto`. There are three optional enum inputs. `resolution` takes `1K` (the default), `2K`, `4K` or `8K`. `background` takes `auto`, `opaque` or `transparent`, which saves an RGBA PNG. `thinking` takes `minimal`, `medium` (the default) or `high`. The seed isn't exposed because the node ignores it. Each edit template wires one or two of the node's 14 reference slots. Total shipped starters now forty.
+
 ## [0.6.0] - 2026-11-29
 
 Projects set up with `slop-studio init` before this release keep their earlier copies of the starter templates, so they still have the Klein download links that 404 and no Mix template. Re-run `slop-studio init` in the project to refresh them; it overwrites every starter file of the same name, so copy any starter you edited under a new name first.

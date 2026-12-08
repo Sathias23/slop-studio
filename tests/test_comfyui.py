@@ -274,9 +274,65 @@ async def test_gpt_image_2_5_starter_submits_dotted_fields_with_api_key(template
     assert (node["inputs"]["model.custom_width"], node["inputs"]["model.custom_height"]) == (1536, 864)
 
 
+@pytest.mark.anyio
+@respx.mock
+async def test_nano_banana_3_starter_submits_nested_aspect_ratio_with_api_key(templates_dir, monkeypatch, tmp_path):
+    """The shipped Nano Banana 3 edit template goes out with the partner key,
+    the aspect ratio in the resolution combo's dotted key and the enum values
+    the node expects."""
+    from pathlib import Path
+
+    starter_dir = Path(__file__).resolve().parent.parent / "slop_studio" / "assets" / "starter-templates"
+    name = "api_nano_banana_3_edit_1img"
+    workflow = json.loads((starter_dir / f"{name}.json").read_text(encoding="utf-8"))
+    meta = json.loads((starter_dir / f"{name}.meta.json").read_text(encoding="utf-8"))
+    write_template(templates_dir, name, workflow, meta)
+    monkeypatch.setattr("slop_studio.backends.local.get_comfy_cloud_api_key", lambda: "comfyui-TESTKEY")
+    respx.post(f"{COMFYUI_URL}/upload/image").mock(return_value=httpx.Response(200, json={"name": "uploaded.png"}))
+    respx.post(f"{COMFYUI_URL}/prompt").mock(
+        return_value=httpx.Response(200, json={"prompt_id": "abc-123", "number": 1, "node_errors": {}})
+    )
+    reference = tmp_path / "ref.png"
+    from PIL import Image as _PILImage
+
+    _PILImage.new("RGB", (8, 8), "red").save(reference)
+
+    result = await slop_studio.comfyui.queue_prompt(
+        name,
+        {
+            "prompt": "add a storm",
+            "image1": str(reference),
+            "resolution": "4K",
+            "background": "transparent",
+            "thinking": "high",
+        },
+        aspect_ratio="8:1",
+    )
+
+    assert result["status"] == "success"
+    request_body = json.loads(respx.calls.last.request.content)
+    assert request_body["extra_data"] == {"api_key_comfy_org": "comfyui-TESTKEY"}
+    node = request_body["prompt"]["1"]
+    assert node["class_type"] == "GeminiNanoBanana3"
+    assert node["inputs"]["prompt"] == "add a storm"
+    assert node["inputs"]["resolution"] == "4K"
+    assert node["inputs"]["resolution.aspect_ratio"] == "8:1"
+    assert node["inputs"]["background"] == "transparent"
+    assert node["inputs"]["thinking_level"] == "HIGH"
+    assert node["inputs"]["images.image_1"] == ["11", 0]
+    assert request_body["prompt"]["11"]["inputs"]["image"] == "uploaded.png"
+
+
 @pytest.mark.parametrize(
     "class_type",
-    ["OpenAIGPTImage1", "OpenAIGPTImageNodeV2", "Flux2ProImageNode", "Flux3ImageNode", "GeminiImage2Node"],
+    [
+        "OpenAIGPTImage1",
+        "OpenAIGPTImageNodeV2",
+        "Flux2ProImageNode",
+        "Flux3ImageNode",
+        "GeminiImage2Node",
+        "GeminiNanoBanana3",
+    ],
 )
 def test_workflow_partner_nodes_detects_known_classes(class_type):
     from slop_studio.backends.local import _workflow_partner_nodes
