@@ -339,6 +339,71 @@ def test_gpt_image_2_5_enum_defaults_match_the_workflow(name):
     assert effective["model"] == "gpt-image-2.5-sunburst"
 
 
+NANO_BANANA_3_TEMPLATES = ["api_nano_banana_3_t2i", "api_nano_banana_3_edit_1img", "api_nano_banana_3_edit_2img"]
+
+# GeminiNanoBanana3's aspect_ratio combo (ComfyUI v0.47.5), minus "auto".
+NANO_BANANA_3_ASPECT_RATIOS = {
+    "1:1",
+    "2:3",
+    "3:2",
+    "3:4",
+    "4:3",
+    "4:5",
+    "5:4",
+    "9:16",
+    "16:9",
+    "21:9",
+    "1:4",
+    "4:1",
+    "1:8",
+    "8:1",
+}
+
+
+@pytest.mark.parametrize("name", NANO_BANANA_3_TEMPLATES)
+def test_nano_banana_3_aspect_ratios_write_the_resolution_combo(name):
+    """aspect_ratios mirrors the node's combo minus 'auto', which an omitted
+    aspect_ratio leaves in place, and lands on the dynamic combo's dotted key."""
+    from slop_studio.backends.local import _inject_resolution
+
+    meta, workflow = _load_starter(name)
+    node = workflow["1"]
+    assert node["class_type"] == "GeminiNanoBanana3"
+    assert node["inputs"]["resolution.aspect_ratio"] == "auto"
+    assert set(meta["aspect_ratios"]) == NANO_BANANA_3_ASPECT_RATIOS
+
+    _inject_resolution(workflow, meta, "1:8")
+    assert node["inputs"]["resolution.aspect_ratio"] == "1:8"
+
+
+@pytest.mark.parametrize("name", NANO_BANANA_3_TEMPLATES)
+def test_nano_banana_3_enum_defaults_match_the_workflow(name):
+    """A run that passes no options submits the graph unchanged."""
+    from slop_studio.backends.local import _resolve_enum_inputs
+
+    meta, workflow = _load_starter(name)
+    node_inputs = workflow["1"]["inputs"]
+    effective, patches = _resolve_enum_inputs(meta["inputs"], {})
+
+    assert patches == []
+    for input_name in ("resolution", "background", "thinking"):
+        assert effective[input_name] == node_inputs[meta["inputs"][input_name]["field"]]
+    assert set(meta["inputs"]["resolution"]["options"]) == {"1K", "2K", "4K", "8K"}
+
+
+@pytest.mark.parametrize("name, references", [(n, i) for i, n in enumerate(NANO_BANANA_3_TEMPLATES)])
+def test_nano_banana_3_wires_each_reference_image(name, references):
+    meta, workflow = _load_starter(name)
+    node_inputs = workflow["1"]["inputs"]
+
+    wired = sorted(key for key in node_inputs if key.startswith("images."))
+    assert wired == [f"images.image_{i}" for i in range(1, references + 1)]
+    for i in range(1, references + 1):
+        source = node_inputs[f"images.image_{i}"][0]
+        assert workflow[source]["class_type"] == "LoadImage"
+        assert meta["inputs"][f"image{i}"]["node_id"] == source
+
+
 def _load_starter(name):
     from pathlib import Path
 

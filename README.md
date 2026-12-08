@@ -9,7 +9,7 @@ MCP server for conversational image generation via ComfyUI. Generate images — 
 ## Features
 
 - Conversational image generation through Claude Code and Claude Desktop
-- Ships thirty-seven starter templates spanning local and cloud backends — **FLUX 3 Image Klein** text-to-image and editing (local, 16 GB VRAM), Flux.2 Klein (local GGUF), Baidu's ERNIE-Image (local 8B DiT), **Krea 2 Turbo** (local 8-step distilled DiT, with its nine official style LoRAs and an image-style-reference variant), Ideogram 4.0 (local 9.3B open-weights, structured-JSON prompting), **Qwen-Image 2.1** text-to-image and instruction editing (local), Flux.2 Dev (cloud), Flux.2 Pro API (cloud), **FLUX 3 Image** API (cloud), Google's Gemini 3 Pro Image / "Nano Banana Pro" (cloud), Luma UNI-1 (cloud), **TRELLIS.2** and **Pixal3D** image-to-3D (local), and **OpenAI GPT Image 2 and 2.5** (runs through your local ComfyUI via Comfy's partner-API proxy — no Comfy Cloud account subscription needed, just the API key)
+- Ships forty starter templates spanning local and cloud backends — **FLUX 3 Image Klein** text-to-image and editing (local, 16 GB VRAM), Flux.2 Klein (local GGUF), Baidu's ERNIE-Image (local 8B DiT), **Krea 2 Turbo** (local 8-step distilled DiT, with its nine official style LoRAs and an image-style-reference variant), Ideogram 4.0 (local 9.3B open-weights, structured-JSON prompting), **Qwen-Image 2.1** text-to-image and instruction editing (local), Flux.2 Dev (cloud), Flux.2 Pro API (cloud), **FLUX 3 Image** API (cloud), Google's Gemini 3 Pro Image / "Nano Banana Pro" (cloud), Luma UNI-1 (cloud), **TRELLIS.2** and **Pixal3D** image-to-3D (local), and **Google Nano Banana 3** and **OpenAI GPT Image 2 and 2.5** (all run through your local ComfyUI via Comfy's partner-API proxy — no Comfy Cloud account subscription needed, just the API key)
 - Image-to-3D: single reference image in, textured `.glb` mesh with PBR maps out
 - Workflow template system with browsing, customization, and aspect ratios
 - Pluggable execution backends — run locally via ComfyUI or on [Comfy Cloud](https://www.comfy.org/cloud); routing is per-template
@@ -165,7 +165,7 @@ slop-studio auth --all           # both
 Running `auth` **merges** into the existing file — configuring one service never clobbers the other. Existing entries for the selected service prompt a per-service overwrite confirmation.
 
 - Create a Bluesky app password at [bsky.app](https://bsky.app) > Settings > App Passwords.
-- Create a Comfy Cloud API key at [platform.comfy.org/profile/api-keys](https://platform.comfy.org/profile/api-keys) (shown once — copy it immediately). The same key is used for both Comfy Cloud submissions AND any **local** workflow that includes a Comfy partner-API node (OpenAI GPT Image 2 / 2.5, Flux 2 Pro, Gemini / Nano Banana, etc.) — the node proxies upstream through Comfy's account-API infrastructure even when ComfyUI itself runs locally.
+- Create a Comfy Cloud API key at [platform.comfy.org/profile/api-keys](https://platform.comfy.org/profile/api-keys) (shown once — copy it immediately). The same key is used for both Comfy Cloud submissions AND any **local** workflow that includes a Comfy partner-API node (OpenAI GPT Image 2 / 2.5, Nano Banana 3, Flux 2 Pro, Gemini / Nano Banana, etc.) — the node proxies upstream through Comfy's account-API infrastructure even when ComfyUI itself runs locally.
 
 ## CLI
 
@@ -281,7 +281,7 @@ See [docs/comfy-cloud-integration.md](docs/comfy-cloud-integration.md) for the a
 
 ## Templates
 
-Workflow templates live in `templates/` as `.json` + `.meta.json` pairs. Twenty-four starter templates ship with every project, spanning both backends:
+Workflow templates live in `templates/` as `.json` + `.meta.json` pairs. Forty starter templates ship with every project, spanning both backends:
 
 **Local — GGUF models on your GPU (Flux.2 Klein, 16 GB VRAM):**
 
@@ -343,6 +343,11 @@ Both accept optional `shape_resolution` (1024–2048), `texture_resolution` and 
 - **api_openai_gpt_image_2_5_edit_1img / _2img** — OpenAI GPT Image 2.5 edit with one / two reference images; 10 aspect ratios each
 
 The GPT Image 2.5 templates need ComfyUI v0.35.0 or newer (the `OpenAIGPTImageNodeV2` node). Each takes optional `model` (`flare`, the fast default, or `sunburst`, slower and more precise), `quality` (`low` / `medium` / `high` / `xhigh` / `max`, default `high`) and `background` (`auto` / `opaque` / `transparent`) inputs. `aspect_ratio` sets an exact custom size of about 1–1.6 MP (1:1 = 1024x1024, 16:9 = 1536x864); leave it out and the model chooses.
+
+- **api_nano_banana_3_t2i** — Google Nano Banana 3 (`gemini-nano-banana-3`) text-to-image; 14 aspect ratios
+- **api_nano_banana_3_edit_1img / _2img** — Nano Banana 3 edit or composite with one / two reference images; 14 aspect ratios each
+
+The Nano Banana 3 templates need ComfyUI v0.47.5 or newer (the `GeminiNanoBanana3` node). Comfy Cloud is still on v0.47.4 without the node, so they route through your local ComfyUI for now. Each takes optional `resolution` (`1K` default, `2K`, `4K`, `8K`; Comfy prices them at about $0.05 / $0.07 / $0.16 / $0.49 per image), `background` (`auto` / `opaque` / `transparent`) and `thinking` (`minimal` / `medium` / `high`, default `medium`; medium adds about $0.01 per image and high about $0.02) inputs. `aspect_ratio` ranges from 8:1 to 1:8; leave it out and the model chooses, or for edits follows the first reference image.
 
 **Cloud (Comfy Cloud; requires `COMFY_CLOUD_API_KEY`):**
 

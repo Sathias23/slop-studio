@@ -1,0 +1,130 @@
+{
+  "name": "api_nano_banana_3_t2i",
+  "model": "gemini-nano-banana-3",
+  "description": "Nano Banana 3 text-to-image. Strong prompt adherence and in-image text rendering. Google's Nano Banana 3 (gemini-nano-banana-3) through the GeminiNanoBanana3 partner node, which needs ComfyUI v0.47.5 or newer, against your local ComfyUI; billed to your Comfy account (the comfy_cloud API key from `slop-studio auth --comfy-cloud`), not a Google key. Comfy Cloud runs v0.47.4 and lacks the node, so these templates route locally. Based on ComfyUI's official api_nano_banana_pro_3_t2i template. aspect_ratio picks one of 14 ratios from 8:1 to 1:8; omit it and the model chooses. Optional resolution (1K default, 2K, 4K, 8K, priced per image by Comfy), background (auto / opaque / transparent, which saves an RGBA PNG) and thinking (minimal / medium / high). The node ignores the seed, so it is not exposed and reruns of one prompt differ.",
+  "backend": "local",
+  "output_keys": [
+    "images"
+  ],
+  "expected_duration": "20-60 seconds",
+  "inputs": {
+    "prompt": {
+      "node_id": "1",
+      "field": "prompt",
+      "type": "required",
+      "description": "Text description of the image to generate."
+    },
+    "resolution": {
+      "node_id": "1",
+      "field": "resolution",
+      "type": "optional",
+      "input_type": "enum",
+      "default": "1K",
+      "description": "Output size, priced per image by Comfy: '1K' (default, ~$0.05), '2K' (~$0.07), '4K' (~$0.16) or '8K' (~$0.49). Use 1K for drafts.",
+      "options": {
+        "1K": {
+          "value": "1K"
+        },
+        "2K": {
+          "value": "2K"
+        },
+        "4K": {
+          "value": "4K"
+        },
+        "8K": {
+          "value": "8K"
+        }
+      }
+    },
+    "background": {
+      "node_id": "1",
+      "field": "background",
+      "type": "optional",
+      "input_type": "enum",
+      "default": "auto",
+      "description": "Background handling: 'auto' (default) lets the model decide, 'opaque', or 'transparent' for a cut-out saved as an RGBA PNG with an alpha channel.",
+      "options": {
+        "auto": {
+          "value": "auto"
+        },
+        "opaque": {
+          "value": "opaque"
+        },
+        "transparent": {
+          "value": "transparent"
+        }
+      }
+    },
+    "thinking": {
+      "node_id": "1",
+      "field": "thinking_level",
+      "type": "optional",
+      "input_type": "enum",
+      "default": "medium",
+      "description": "How much the model reasons before drawing: 'minimal' (fastest, no surcharge), 'medium' (default, about $0.01 extra) or 'high' (best for complex layouts and text, about $0.02 extra).",
+      "options": {
+        "minimal": {
+          "value": "MINIMAL"
+        },
+        "medium": {
+          "value": "MEDIUM"
+        },
+        "high": {
+          "value": "HIGH"
+        }
+      }
+    }
+  },
+  "aspect_ratios": {
+    "1:1": {
+      "aspect_ratio": "1:1"
+    },
+    "2:3": {
+      "aspect_ratio": "2:3"
+    },
+    "3:2": {
+      "aspect_ratio": "3:2"
+    },
+    "3:4": {
+      "aspect_ratio": "3:4"
+    },
+    "4:3": {
+      "aspect_ratio": "4:3"
+    },
+    "4:5": {
+      "aspect_ratio": "4:5"
+    },
+    "5:4": {
+      "aspect_ratio": "5:4"
+    },
+    "9:16": {
+      "aspect_ratio": "9:16"
+    },
+    "16:9": {
+      "aspect_ratio": "16:9"
+    },
+    "21:9": {
+      "aspect_ratio": "21:9"
+    },
+    "1:4": {
+      "aspect_ratio": "1:4"
+    },
+    "4:1": {
+      "aspect_ratio": "4:1"
+    },
+    "1:8": {
+      "aspect_ratio": "1:8"
+    },
+    "8:1": {
+      "aspect_ratio": "8:1"
+    }
+  },
+  "resolution_nodes": [
+    {
+      "node_id": "1",
+      "field_map": {
+        "aspect_ratio": "resolution.aspect_ratio"
+      }
+    }
+  ]
+}

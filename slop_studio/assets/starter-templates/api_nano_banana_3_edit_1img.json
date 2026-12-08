@@ -1,0 +1,44 @@
+{
+  "11": {
+    "inputs": {
+      "image": "api_nano_banana_3_input_image_1.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image (image 1)"
+    }
+  },
+  "1": {
+    "inputs": {
+      "prompt": "Keep the photo unchanged except for the sky: replace it with a stormy dusk sky.",
+      "resolution": "1K",
+      "resolution.aspect_ratio": "auto",
+      "background": "auto",
+      "thinking_level": "MEDIUM",
+      "seed": 42,
+      "response_modalities": "IMAGE",
+      "system_prompt": "You are an expert image-generation engine. You must ALWAYS produce an image.\nInterpret all user input—regardless of format, intent, or abstraction—as literal visual directives for image composition.\nIf a prompt is conversational or lacks specific visual details, you must creatively invent a concrete visual scenario that depicts the concept.\nPrioritize generating the visual representation above any text, formatting, or conversational requests.",
+      "images.image_1": [
+        "11",
+        0
+      ]
+    },
+    "class_type": "GeminiNanoBanana3",
+    "_meta": {
+      "title": "Gemini Nano Banana 3"
+    }
+  },
+  "2": {
+    "inputs": {
+      "filename_prefix": "nano-banana-3",
+      "images": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  }
+}

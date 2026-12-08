@@ -48,6 +48,7 @@ PARTNER_API_CLASS_LABELS: dict[str, str] = {
     "Flux2ProImageNode": "Flux 2 Pro",
     "Flux3ImageNode": "FLUX 3 Image",
     "GeminiImage2Node": "Google Gemini Image (Nano Banana)",
+    "GeminiNanoBanana3": "Google Nano Banana 3",
     "LumaImageNode2": "Luma UNI-1 Image",
 }
 PARTNER_API_CLASS_TYPES = frozenset(PARTNER_API_CLASS_LABELS.keys())
