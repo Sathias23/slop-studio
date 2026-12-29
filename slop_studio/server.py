@@ -575,8 +575,9 @@ async def queue_prompt(
 async def check_next_job(prompt_ids: list[str], wait: int = 0) -> dict:
     """Poll multiple generation jobs and return all that complete or fail.
 
-    Accepts a list of prompt_ids from previous queue_prompt calls. Polls all
-    jobs each cycle and collects every job that finishes within the wait window.
+    Accepts a list of prompt_ids from previous queue_prompt calls, including a
+    mix of local: and cloud: IDs. Both backends share one wait window. Returns
+    after the first poll cycle with completed or failed jobs.
     Failed jobs are retried up to 3 times before being reported, except a
     node exception (such as a custom node pack refusing its input), which is
     reported at once with its full message, because a failed history entry

@@ -10,6 +10,7 @@ and is faster than respx setup. End-to-end round-trip tests (which DO
 use respx) live further down in this file.
 """
 
+import asyncio
 import importlib
 import json
 import logging
@@ -25,6 +26,7 @@ import slop_studio.backends.local
 import slop_studio.backends.router as router
 import slop_studio.comfyui
 import slop_studio.config
+from slop_studio.backends import polling
 from slop_studio.backends.local import LocalBackend
 
 
@@ -851,12 +853,159 @@ async def test_local_submission_without_lifecycle_manager_still_works(monkeypatc
 
 
 @pytest.mark.anyio
-async def test_check_next_job_mixed_backend_batch_rejected(cloud_registered):
-    # AC #13 scope caveat — mixed batches surface a clear error.
-    result = await cloud_registered.check_next_job(["local:a", "cloud:b"])
+async def test_check_next_job_mixed_merges_in_input_order(cloud_registered, monkeypatch):
+    # Bare IDs follow the configured default. Only duplicates on the SAME backend collapse.
+    monkeypatch.setattr(router, "DEFAULT_BACKEND_NAME", "cloud")
+    local = AsyncMock(
+        side_effect=[
+            {"state": "pending"},
+            {"state": "completed", "outputs": {"local": {}}},
+            {"state": "failed", "final": True, "error": "Node refused input"},
+        ]
+    )
+    cloud = AsyncMock(
+        side_effect=[
+            {"state": "completed", "outputs": {"cloud": {}}},
+            {"state": "running"},
+            {"state": "completed", "outputs": {}},
+        ]
+    )
+    monkeypatch.setattr(slop_studio.backends.local, "_fetch_job_status", local)
+    monkeypatch.setattr(router._BACKENDS["cloud"], "status", cloud)
+
+    ids = ["same", "local:a", "cloud:b", "local:same", "cloud:same", "local:bad", "cloud:x:y", "local:a"]
+    result = await router.check_next_job(ids)
+
+    assert result == {
+        "status": "completed",
+        "completed": [
+            {"prompt_id": "cloud:same", "outputs": {"cloud": {}}},
+            {"prompt_id": "local:same", "outputs": {"local": {}}},
+            {"prompt_id": "cloud:x:y", "outputs": {}},
+        ],
+        "failed": [
+            {
+                "prompt_id": "local:bad",
+                "error": "Node refused input",
+                "error_type": "generation_failed",
+                "retry_suggested": False,
+            }
+        ],
+        "remaining": ["local:a", "cloud:b"],
+    }
+    assert [call.args[0] for call in local.await_args_list] == ["a", "same", "bad"]
+    assert [call.args[0] for call in cloud.await_args_list] == ["same", "b", "x:y"]
+
+
+@pytest.mark.anyio
+async def test_check_next_job_mixed_polls_concurrently_and_returns_on_progress(cloud_registered, monkeypatch):
+    # Each backend needs the other to start. An unfinished peer must not spend the rest of wait polling.
+    local_started, cloud_started = asyncio.Event(), asyncio.Event()
+
+    async def local_status(pid):
+        local_started.set()
+        await cloud_started.wait()
+        return {"state": "running"}
+
+    async def cloud_status(pid):
+        cloud_started.set()
+        await local_started.wait()
+        return {"state": "completed"}
+
+    monkeypatch.setattr(slop_studio.backends.local, "_fetch_job_status", local_status)
+    monkeypatch.setattr(router._BACKENDS["cloud"], "status", cloud_status)
+    async with asyncio.timeout(2):
+        result = await router.check_next_job(["local:one", "cloud:two"], wait=45)
+    assert result["completed"] == [{"prompt_id": "cloud:two", "outputs": {}}]
+    assert result["remaining"] == ["local:one"]
+
+
+@pytest.mark.anyio
+async def test_check_next_job_mixed_retries_are_per_backend(cloud_registered, monkeypatch):
+    local = AsyncMock(return_value={"state": "failed", "error": "legacy failure"})
+    cloud = AsyncMock(return_value={"state": "failed", "error": "cloud failure"})
+    sleep = AsyncMock()
+    monkeypatch.setattr(slop_studio.backends.local, "_fetch_job_status", local)
+    monkeypatch.setattr(router._BACKENDS["cloud"], "status", cloud)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+
+    result = await router.check_next_job(["cloud:id", "local:id"], wait=30)
+    assert result["failed"] == [
+        {"prompt_id": "cloud:id", "error": "cloud failure"},
+        {
+            "prompt_id": "local:id",
+            "error": "legacy failure",
+            "error_type": "generation_failed",
+            "retry_suggested": False,
+        },
+    ]
+    assert result["remaining"] == []
+    assert local.await_count == cloud.await_count == 3
+    assert sleep.await_count == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("wait", "delays"), [(0, []), (4, [3, 1]), (120, [3] * 15)])
+async def test_check_next_job_mixed_has_one_capped_wait_window(cloud_registered, monkeypatch, wait, delays):
+    local = AsyncMock(return_value={"state": "pending"})
+    cloud = AsyncMock(return_value={"state": "running"})
+    monkeypatch.setattr(slop_studio.backends.local, "_fetch_job_status", local)
+    monkeypatch.setattr(router._BACKENDS["cloud"], "status", cloud)
+    elapsed = []
+
+    async def sleep(seconds):
+        elapsed.append(seconds)
+        assert len(elapsed) <= len(delays)
+
+    monkeypatch.setattr(polling, "monotonic", lambda: sum(elapsed))
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    result = await router.check_next_job(["cloud:b", "local:a", "cloud:c"], wait=wait)
+    assert result == {
+        "status": "waiting" if wait else "completed",
+        "completed": [],
+        "failed": [],
+        "remaining": ["cloud:b", "local:a", "cloud:c"],
+    }
+    assert elapsed == delays
+    assert local.await_count == 1 + len(delays)
+    assert cloud.await_count == 2 * local.await_count
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_check_next_job_mixed_preserves_cloud_auth_error(cloud_registered, monkeypatch):
+    monkeypatch.setattr(slop_studio.backends.local, "_fetch_job_status", AsyncMock(return_value={"state": "pending"}))
+    respx.get(f"{CLOUD_BASE_URL}/api/job/b/status").mock(return_value=httpx.Response(401, json={"error": "bad key"}))
+    result = await router.check_next_job(["local:a", "cloud:b"], wait=30)
     assert result["status"] == "error"
+    assert result["backend"] == "cloud"
+    assert result["error_type"] == "auth_failed"
+    assert result["retry_suggested"] is False
+
+
+@pytest.mark.anyio
+async def test_check_next_job_mixed_preserves_local_transport_error(cloud_registered, monkeypatch):
+    monkeypatch.setattr(
+        slop_studio.backends.local, "_fetch_job_status", AsyncMock(side_effect=httpx.ConnectError("down"))
+    )
+    monkeypatch.setattr(router._BACKENDS["cloud"], "status", AsyncMock(return_value={"state": "pending"}))
+    result = await router.check_next_job(["cloud:b", "local:a"], wait=30)
+    assert result["status"] == "error"
+    assert result["backend"] == "local"
+    assert result["error_type"] == "unreachable"
+    assert result["retry_suggested"] is True
+
+
+@pytest.mark.anyio
+async def test_check_next_job_mixed_validates_all_ids_before_polling(cloud_registered, monkeypatch):
+    local, cloud = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(slop_studio.backends.local, "_fetch_job_status", local)
+    monkeypatch.setattr(router._BACKENDS["cloud"], "status", cloud)
+    result = await router.check_next_job(["local:ok", "cloud:ok", "local:../bad"])
     assert result["error_type"] == "invalid_inputs"
-    assert "Mixed-backend" in result["error"]
+    assert "backend" not in result
+    local.assert_not_awaited()
+    cloud.assert_not_awaited()
 
 
 @pytest.mark.anyio

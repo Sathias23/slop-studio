@@ -14,10 +14,8 @@ local-path branch (cloud submissions no longer spawn local ComfyUI).
 - ``route_for_prompt_id`` strips a known prefix, resolves absent prefixes
   to ``config.DEFAULT_BACKEND``, raises ``ValueError`` for unknown
   prefixes. Round-trips ``"cloud:<id>"`` when cloud is registered.
-- ``check_next_job`` partitions the resolved list by backend. Single-backend
-  batches (all-local or all-cloud) route to their respective implementations.
-  Mixed-backend batches return a ``terminal_error`` asking the caller to
-  split the call.
+- ``check_next_job`` polls local and cloud partitions concurrently within
+  one wait window and restores the resolved prefixes in each result list.
 - ``get_image`` branches on the resolved backend's ``.name`` — local keeps
   the existing fast path; cloud uses ``CloudBackend.status`` + ``view`` and
   writes to the same ``OUTPUT_DIR/<YYYY-MM-DD>/<filename>`` layout.
@@ -37,8 +35,7 @@ Subsequent stories:
   are emitted by CloudBackend + router cloud paths. Every cloud-path
   error dict is tagged ``backend="cloud"``; local-path errors are
   tagged ``backend="local"`` by ``backends.local``. Caller-input errors
-  (unknown prompt_id prefix, empty list, mixed-backend batch) stay
-  untagged — they precede backend resolution. NFR-C5 preserved: 429
+  (unknown prompt_id prefix, empty list) stay untagged. NFR-C5 preserved: 429
   maps to terminal ``rate_limited`` (or ``account_issue`` on body
   disambiguation), never transient.
 
@@ -53,7 +50,6 @@ import copy
 import json
 import logging
 import re
-import time
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -75,6 +71,7 @@ from slop_studio.backends.local import (
     _resolve_number_inputs,
     generate_thumbnail,
 )
+from slop_studio.backends.polling import Poll, build_batch_result, poll_until_ready
 from slop_studio.config import (
     COMFY_CLOUD_URL,
     DEFAULT_BACKEND,
@@ -97,10 +94,6 @@ _BACKENDS: dict[str, Backend] = {"local": LocalBackend()}
 # which resolves env → config.toml → "local".
 DEFAULT_BACKEND_NAME = DEFAULT_BACKEND
 
-# Story 6.4 cloud-fan-out constants. Mirror the local orchestrator's values so
-# the two code paths behave identically from the caller's perspective.
-_CLOUD_POLL_INTERVAL = 3  # seconds between polls
-_CLOUD_MAX_POLL_DURATION = 45  # cap the total wait per call
 _CLOUD_MAX_FAILURE_RETRIES = 3
 
 
@@ -440,25 +433,20 @@ async def _check_next_job_cloud(
     native_ids: list[str],
     wait: int,
 ) -> dict:
-    """Cloud equivalent of ``_local.check_next_job``.
+    """Poll a cloud-only batch of native IDs."""
+    return await poll_until_ready(_cloud_job_poller(backend, native_ids), wait)
 
-    Mirrors the local semantics: poll each id through ``backend.status``,
-    retry failed ids up to ``_CLOUD_MAX_FAILURE_RETRIES`` times, respect
-    the ``effective_wait`` cap. On network errors, return a transient
-    error immediately (the caller can retry the whole batch).
 
-    Duplicates ~40 LOC from ``_local.check_next_job`` — see deferred-work
-    note for consolidation plans.
-    """
-    effective_wait = min(wait, _CLOUD_MAX_POLL_DURATION)
-    remaining = list(dict.fromkeys(native_ids))
+def _cloud_job_poller(backend: Backend, native_ids: list[str]) -> Poll:
+    """Keep cloud retries independent of local jobs with the same native ID."""
+    ids = list(dict.fromkeys(native_ids))
     failure_counts: dict[str, int] = {}
-    completed: list[dict] = []
-    failed: list[dict] = []
 
-    async def poll_cycle() -> dict | None:
+    async def poll_cycle() -> dict:
+        completed: list[dict] = []
+        failed: list[dict] = []
         still_remaining = []
-        for nid in list(remaining):
+        for nid in ids:
             try:
                 result = await backend.status(nid)
             except httpx.HTTPStatusError as exc:
@@ -479,53 +467,62 @@ async def _check_next_job_cloud(
                     still_remaining.append(nid)
             else:
                 still_remaining.append(nid)
-        remaining[:] = still_remaining
-        return None
+        return build_batch_result(completed, failed, still_remaining)
 
-    err = await poll_cycle()
-    if err is not None:
-        return err
-    if completed or failed or effective_wait <= 0:
-        return {
-            "status": "completed",
-            "completed": completed,
-            "failed": failed,
-            "remaining": list(remaining),
-        }
+    return poll_cycle
 
-    deadline = time.monotonic() + effective_wait
-    while time.monotonic() < deadline:
-        await asyncio.sleep(_CLOUD_POLL_INTERVAL)
-        err = await poll_cycle()
-        if err is not None:
-            return err
-        if completed or failed:
-            return {
-                "status": "completed",
-                "completed": completed,
-                "failed": failed,
-                "remaining": list(remaining),
-            }
 
+def _prefix_batch(name: str, result: dict) -> dict:
+    """Restore caller-visible IDs without altering backend-specific error fields."""
+    if result.get("status") == "error":
+        return result
     return {
-        "status": "waiting",
-        "completed": [],
-        "failed": [],
-        "remaining": list(remaining),
+        **result,
+        "completed": [{**e, "prompt_id": _prefix(name, e["prompt_id"])} for e in result.get("completed", [])],
+        "failed": [{**e, "prompt_id": _prefix(name, e["prompt_id"])} for e in result.get("failed", [])],
+        "remaining": [_prefix(name, native) for native in result.get("remaining", [])],
     }
 
 
+async def _check_mixed_jobs(resolved: list[tuple[Backend, str]], wait: int) -> dict:
+    """Poll both partitions once per cycle, preserving order within each result list."""
+    groups: dict[str, list[str]] = {}
+    order: dict[str, int] = {}
+    for backend, native in resolved:
+        groups.setdefault(backend.name, []).append(native)
+        order.setdefault(_prefix(backend.name, native), len(order))
+
+    cloud_backend = next(backend for backend, _ in resolved if backend.name == "cloud")
+    poll_local = _local._local_job_poller(groups["local"])
+    poll_cloud = _cloud_job_poller(cloud_backend, groups["cloud"])
+
+    async def poll_both() -> dict:
+        async with asyncio.TaskGroup() as group:
+            local_task = group.create_task(poll_local())
+            cloud_task = group.create_task(poll_cloud())
+
+        # A backend error applies to the call. As with a single backend, callers
+        # can retry the batch without losing jobs to a partial success response.
+        local = _prefix_batch("local", local_task.result())
+        cloud = _prefix_batch("cloud", cloud_task.result())
+        for result in (local, cloud):
+            if result["status"] == "error":
+                return result
+
+        def by_id(entry: dict) -> int:
+            return order[entry["prompt_id"]]
+
+        return build_batch_result(
+            sorted(local["completed"] + cloud["completed"], key=by_id),
+            sorted(local["failed"] + cloud["failed"], key=by_id),
+            sorted(local["remaining"] + cloud["remaining"], key=order.__getitem__),
+        )
+
+    return await poll_until_ready(poll_both, wait)
+
+
 async def check_next_job(prompt_ids: list[str], wait: int = 0) -> dict:
-    """Poll jobs across backends.
-
-    Resolves every id to its backend, partitions by ``backend.name``, and
-    delegates to the matching orchestrator. Mixed-backend batches return
-    a ``terminal_error`` — true mixed fan-out is deferred.
-
-    Re-prefixes every id that reaches the caller with the resolved
-    backend's ``name`` (fixes the Story 6.3 deferred-work item that
-    hardcoded ``"local"`` here).
-    """
+    """Validate every ID before polling, then route by the resolved backend."""
     if not prompt_ids:
         return terminal_error("invalid_inputs", "prompt_ids list is empty")
 
@@ -534,35 +531,16 @@ async def check_next_job(prompt_ids: list[str], wait: int = 0) -> dict:
     except ValueError as exc:
         return terminal_error("invalid_inputs", str(exc))
 
-    backends_seen = {b.name for b, _ in resolved}
-    if len(backends_seen) > 1:
-        return terminal_error(
-            "invalid_inputs",
-            "Mixed-backend prompt_id batches are not yet supported; split your call by backend.",
-        )
+    backend = resolved[0][0]
+    if any(other.name != backend.name for other, _ in resolved):
+        return await _check_mixed_jobs(resolved, wait)
 
-    chosen_backend_name = next(iter(backends_seen))
-    native_ids = [native for _backend, native in resolved]
-
-    if chosen_backend_name == "local":
+    native_ids = [native for _, native in resolved]
+    if backend.name == "local":
         result = await _local.check_next_job(native_ids, wait)
     else:
-        chosen_backend = _BACKENDS[chosen_backend_name]
-        result = await _check_next_job_cloud(chosen_backend, native_ids, wait)
-
-    if result.get("status") == "error":
-        return result
-
-    completed = [
-        {**entry, "prompt_id": _prefix(chosen_backend_name, entry["prompt_id"])}
-        for entry in result.get("completed", [])
-    ]
-    failed = [
-        {**entry, "prompt_id": _prefix(chosen_backend_name, entry["prompt_id"])} for entry in result.get("failed", [])
-    ]
-    remaining = [_prefix(chosen_backend_name, native) for native in result.get("remaining", [])]
-
-    return {**result, "completed": completed, "failed": failed, "remaining": remaining}
+        result = await _check_next_job_cloud(backend, native_ids, wait)
+    return _prefix_batch(backend.name, result)
 
 
 async def _get_image_cloud(

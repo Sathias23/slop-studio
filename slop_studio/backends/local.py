@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import random
-import time
 import uuid
 from datetime import date
 from pathlib import Path
@@ -16,6 +15,8 @@ import httpx
 from PIL import Image
 
 from slop_studio.backends.base import Backend
+from slop_studio.backends.polling import DEFAULT_POLL_INTERVAL, MAX_POLL_DURATION, Poll, poll_until_ready
+from slop_studio.backends.polling import build_batch_result as _build_batch_result
 from slop_studio.config import COMFYUI_URL, OUTPUT_DIR, TEMPLATES_DIR, get_comfy_cloud_api_key
 from slop_studio.errors import terminal_error, transient_error
 from slop_studio.templates import number_input_value, parse_number_input
@@ -33,8 +34,6 @@ def _trans(reason: str, message: str) -> dict:
     return transient_error(reason, message, backend="local")
 
 
-DEFAULT_POLL_INTERVAL = 3  # seconds between polls (FR16)
-MAX_POLL_DURATION = 45  # maximum total polling time in seconds (FR16)
 MAX_FAILURE_RETRIES = 3  # retry failed jobs this many times before reporting
 
 # Comfy partner-API node classes that proxy upstream through ComfyUI's
@@ -826,23 +825,24 @@ async def check_next_job(prompt_ids: list[str], wait: int = 0) -> dict:
     if not prompt_ids:
         return _err("invalid_inputs", "prompt_ids list is empty")
 
-    effective_wait = min(wait, MAX_POLL_DURATION)
-    remaining = list(dict.fromkeys(prompt_ids))  # deduplicate, preserve order
-    failure_counts: dict[str, int] = {}
-    completed: list[dict] = []
-    failed: list[dict] = []
+    return await poll_until_ready(_local_job_poller(prompt_ids), wait)
 
-    async def _poll_cycle():
-        """Poll all remaining IDs, collect completed/failed."""
+
+def _local_job_poller(prompt_ids: list[str]) -> Poll:
+    """Keep retry counts across cycles, scoped to this local batch."""
+    ids = list(dict.fromkeys(prompt_ids))
+    failure_counts: dict[str, int] = {}
+
+    async def poll_cycle() -> dict:
+        completed: list[dict] = []
+        failed: list[dict] = []
         still_remaining = []
-        for pid in list(remaining):
+        for pid in ids:
             try:
                 result = await _fetch_job_status(pid)
             except httpx.HTTPStatusError as exc:
-                still_remaining.append(pid)
                 return _trans("unreachable", f"ComfyUI returned HTTP {exc.response.status_code}")
             except httpx.TransportError:
-                still_remaining.append(pid)
                 return _trans("unreachable", f"Cannot connect to ComfyUI at {COMFYUI_URL}")
 
             if result["state"] == "completed":
@@ -869,47 +869,9 @@ async def check_next_job(prompt_ids: list[str], wait: int = 0) -> dict:
                     still_remaining.append(pid)
             else:
                 still_remaining.append(pid)
-        remaining.clear()
-        remaining.extend(still_remaining)
-        return None  # no error
+        return _build_batch_result(completed, failed, still_remaining)
 
-    # Initial poll
-    err = await _poll_cycle()
-    if err is not None:
-        return err
-
-    if completed or failed or effective_wait <= 0:
-        return _build_batch_result(completed, failed, remaining)
-
-    # Polling loop — use wall clock to avoid overshoot from slow cycles
-    deadline = time.monotonic() + effective_wait
-    while time.monotonic() < deadline:
-        await asyncio.sleep(DEFAULT_POLL_INTERVAL)
-
-        err = await _poll_cycle()
-        if err is not None:
-            return err
-
-        if completed or failed:
-            return _build_batch_result(completed, failed, remaining)
-
-    # Timeout — nothing resolved
-    return {
-        "status": "waiting",
-        "completed": [],
-        "failed": [],
-        "remaining": list(remaining),
-    }
-
-
-def _build_batch_result(completed: list[dict], failed: list[dict], remaining: list[str]) -> dict:
-    """Build the response dict for check_next_job."""
-    return {
-        "status": "completed",
-        "completed": completed,
-        "failed": failed,
-        "remaining": list(remaining),
-    }
+    return poll_cycle
 
 
 async def get_image(prompt_id: str, *, include_base64: bool = False) -> dict | list:

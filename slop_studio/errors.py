@@ -26,7 +26,7 @@ Scope boundary: not every error has a single-backend provenance. The
 exception and returns an ``internal_error`` with no backend tag — the
 exception could originate in any module. Router-level caller-input
 validation errors that precede backend resolution also stay untagged:
-unknown prompt_id prefix, mixed-backend batch, and unknown backend name.
+unknown prompt_id prefix, empty batch, and unknown backend name.
 Backend-specific modules (``backends.local``, ``backends.cloud``) tag
 their own caller-input errors because they have unambiguous provenance.
 """
